@@ -16,6 +16,8 @@ object LauncherSettings {
     const val OVERVIEW = "smartiscan_launcher_overview"
     /** 1: transparent cells, no textures (A11 launcher_grid_theme). */
     const val TRANSPARENT = "smartiscan_launcher_transparent"
+    /** Debug: lay out as if the status bar were this many px high (A11 comparisons). 0: real height. */
+    const val DEBUG_STATUS_BAR = "smartiscan_launcher_debug_status_bar"
 
     fun grid(cr: ContentResolver): GridMode = GridMode.of(Settings.Secure.getInt(cr, MODE, 20)) ?: GridMode.G20
 
