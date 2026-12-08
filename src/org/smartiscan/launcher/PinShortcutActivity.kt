@@ -11,8 +11,8 @@ import android.util.Log
 /**
  * A11 PinShortcutActivity / PinShortcutUtil: a pinned shortcut request (ShortcutManager.requestPinShortcut).
  * A11 takes shortcuts only from a few apps (PinShortcutUtil whitelist: WeChat, Alipay, contacts, browser,
- * settings; contacts without asking); the others are refused without a word. Settings.Secure
- * smartiscan_launcher_pin_whitelist = 0 lets every app ask (AOSP behaviour). The user confirms in the A11
+ * settings; contacts without asking); the others are refused without a word. That is
+ * Settings.Secure smartiscan_launcher_pin_whitelist = 1; the default 0 (user 2026-12-08) lets every app ask. The user confirms in the A11
  * dialog (提示 / pin_shortcut_message); the shortcut goes to the end of the open pages. App widgets are not
  * supported (A11 has none).
  */
@@ -31,7 +31,7 @@ class PinShortcutActivity : Activity() {
             return
         }
         val pkg = info.`package`
-        val whitelist = Settings.Secure.getInt(contentResolver, LauncherSettings.PIN_WHITELIST, 1) == 1
+        val whitelist = Settings.Secure.getInt(contentResolver, LauncherSettings.PIN_WHITELIST, 0) == 1
         if (whitelist && pkg !in allowed()) {
             Log.i(TAG, "pin shortcut refused for $pkg (A11 whitelist)")
             finish()

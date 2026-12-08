@@ -32,7 +32,10 @@ object LauncherSettings {
     /** A11 Settings.Global unlock animation switch (UnlockAnimationXML after the keyguard); 1 = on. */
     const val UNLOCK_ANIM = "smartiscan_launcher_unlock_anim"
 
-    /** A11 PinShortcutUtil: only whitelisted apps may pin shortcuts (1, default); 0 = every app (AOSP). */
+    /**
+     * A11 PinShortcutUtil: 1 = only the A11 whitelist may pin shortcuts; 0 (default, user 2026-12-08) = every
+     * app may ask, with the A11 dialog. A per-app permission may replace this later.
+     */
     const val PIN_WHITELIST = "smartiscan_launcher_pin_whitelist"
 
     fun unlockAnim(cr: ContentResolver): Boolean = Settings.Secure.getInt(cr, UNLOCK_ANIM, 1) == 1
