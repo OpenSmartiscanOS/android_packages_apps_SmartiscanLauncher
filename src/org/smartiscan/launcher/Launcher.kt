@@ -6,7 +6,6 @@ import android.graphics.Rect
 import android.os.Bundle
 import android.view.View
 import android.view.WindowInsets
-import android.view.WindowManager
 import android.widget.FrameLayout
 import android.window.OnBackInvokedDispatcher
 import org.smartiscan.launcher.layout.GridMode
@@ -45,6 +44,9 @@ class Launcher : Activity() {
     private val listener = WorkspaceModel.Listener { s ->
         snapshot = s
         bind()
+    }
+    private val wallpaperReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(c: android.content.Context, i: android.content.Intent) = backdrop.onWallpaperChanged()
     }
     private val themeListener = ThemeManager.ThemeListener { _: ThemeInfo -> onThemeChanged() }
 
@@ -92,6 +94,7 @@ class Launcher : Activity() {
         }
         setContentView(root)
         ThemeManager.from(this).addListener(mainExecutor, themeListener)
+        registerReceiver(wallpaperReceiver, android.content.IntentFilter(android.content.Intent.ACTION_WALLPAPER_CHANGED), RECEIVER_EXPORTED)
         val grid = LauncherSettings.grid(contentResolver)
         app.model.addListener(listener)
         app.model.start(grid, dockSlots(grid))
@@ -111,6 +114,7 @@ class Launcher : Activity() {
     override fun onDestroy() {
         app.model.removeListener(listener)
         ThemeManager.from(this).removeListener(themeListener)
+        unregisterReceiver(wallpaperReceiver)
         super.onDestroy()
     }
 
@@ -119,6 +123,7 @@ class Launcher : Activity() {
     private fun onThemeChanged() {
         painter.icons.clear()
         relayout()
+        backdrop.onWallpaperChanged()
     }
 
     /** Geometry from the window size (design px): A11 Constants.initLayoutParams + initCellSize. */
@@ -135,8 +140,15 @@ class Launcher : Activity() {
         spec = sp
         painter.configure(sp, scale)
         val gaussian = skin.gaussian && !transparent
-        backdrop.drawBackground = !gaussian && !transparent
-        setBlur(gaussian)
+        backdrop.windowHeight = h - navPx
+        val debug = android.provider.Settings.Secure.getInt(contentResolver, "smartiscan_launcher_debug_blur", 0)
+        backdrop.blurRadius = (if (debug > 0) debug.toFloat() else BLUR_RADIUS) * scale
+        backdrop.mode = when {
+            transparent -> Backdrop.Mode.NONE
+            gaussian -> Backdrop.Mode.BLURRED_WALLPAPER
+            else -> Backdrop.Mode.TEXTURE
+        }
+        backdrop.invalidate()
         (dock.layoutParams as FrameLayout.LayoutParams).apply {
             height = (sp.dockHeight * scale).roundToInt()
             topMargin = (sp.dockTop * scale).roundToInt()
@@ -151,17 +163,6 @@ class Launcher : Activity() {
         bind()
     }
 
-    private fun setBlur(on: Boolean) {
-        val lp = window.attributes
-        if (on) {
-            lp.flags = lp.flags or WindowManager.LayoutParams.FLAG_BLUR_BEHIND
-            lp.blurBehindRadius = (BLUR_RADIUS * Design.scale(this)).roundToInt()
-        } else {
-            lp.flags = lp.flags and WindowManager.LayoutParams.FLAG_BLUR_BEHIND.inv()
-            lp.blurBehindRadius = 0
-        }
-        window.attributes = lp
-    }
 
     private fun bind() {
         val s = snapshot ?: return
@@ -198,7 +199,7 @@ class Launcher : Activity() {
     companion object {
         /** Page dots centre below the top of the dock, design px (A11 measured). */
         const val DOTS_BELOW_DOCK_TOP = 33f
-        /** Blur behind the window for the gaussian themes, design px. TODO(verify) against A11 aero. */
-        const val BLUR_RADIUS = 60f
+        /** Blur of the wallpaper for the gaussian themes, design px (RenderEffect radius). Fitted to A11 aero. */
+        const val BLUR_RADIUS = 120f
     }
 }
