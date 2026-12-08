@@ -22,10 +22,13 @@ class DragLayer(context: Context, private val painter: CellPainter, private val 
     var windowHeight = 0
 
     var item: Item? = null
+    var pageSpec: LayoutSpec? = null
     var textureIndex = 0
     /** Top-left of the lifted cell, px. */
     var cellX = 0f
     var cellY = 0f
+    /** Selection drag in edit mode: the icon alone, at the overview size (TODO(verify) the A11 stack). */
+    var bare = false
     var showTrash = false
     var overTrash = false
         set(v) { if (field != v) { field = v; invalidate() } }
@@ -50,6 +53,18 @@ class DragLayer(context: Context, private val painter: CellPainter, private val 
         val it = item ?: return
         val cw = s.cellWidth * scale
         val ch = s.cellHeight * scale
+        if (bare) {
+            val ps = pageSpec ?: return
+            val k = s.cellWidth / ps.cellWidth
+            canvas.save()
+            canvas.translate(cellX + cw / 2, cellY + ch / 2)
+            canvas.scale(k * 1.2f, k * 1.2f)
+            val pw = ps.cellWidth * scale
+            val ph = ps.cellHeight * scale
+            painter.drawItem(canvas, it, -pw / 2, -ph / 2, pw, ph, ps, scale, transparent, showName = false)
+            canvas.restore()
+            return
+        }
         val sw = s.f("cell_up_shadow_image_width") * scale
         val sh = s.f("cell_up_shadow_image_height") * scale
         val cx = cellX + cw / 2f

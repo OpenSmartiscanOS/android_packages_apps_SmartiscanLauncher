@@ -42,6 +42,14 @@ class Launcher : Activity() {
     private lateinit var overviewView: OverviewView
     private var overviewSpec: LayoutSpec? = null
     private var inOverview = false
+    private var inEdit = false
+    private val selected = LinkedHashSet<Long>()
+    private lateinit var toolbar: org.smartiscan.launcher.ui.EditToolbar
+    private lateinit var topLabel: android.widget.TextView
+    private var previewSort: SortKind? = null
+    private var selectionDrag = false
+
+    enum class SortKind { USAGE, COLOR, INSTALL, CATEGORY }
     private var drag: DragState? = null
 
     /** An icon being dragged (A11 long press). [from] is where it came from. */
@@ -75,7 +83,13 @@ class Launcher : Activity() {
         super.onCreate(savedInstanceState)
         window.setDecorFitsSystemWindows(false)
         // Back on the home screen does nothing (it must not finish the home activity)
-        onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT) {}
+        onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT) {
+            when {
+                previewSort != null -> endSortPreview(false)
+                inEdit -> leaveEdit()
+                inOverview -> exitOverview(workspace.currentPage)
+            }
+        }
         skin = LauncherSkin(this)
         painter = CellPainter(this, skin, IconFactory(this, skin))
         root = FrameLayout(this)
@@ -91,9 +105,38 @@ class Launcher : Activity() {
         scene.addView(dots, FrameLayout.LayoutParams(-1, 0))
         overviewView = OverviewView(this, painter, skin).apply { visibility = View.GONE }
         scene.addView(overviewView, FrameLayout.LayoutParams(-1, -1))
+        toolbar = org.smartiscan.launcher.ui.EditToolbar(this, painter, skin).apply { visibility = View.GONE }
+        scene.addView(toolbar, FrameLayout.LayoutParams(-1, 0))
+        toolbar.onButton = { onToolbar(it) }
+        topLabel = android.widget.TextView(this).apply {
+            visibility = View.GONE
+            gravity = android.view.Gravity.CENTER
+            setTextColor(0xFFFFFFFF.toInt())
+            setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, Design.textPx(this@Launcher, 33f))
+        }
+        scene.addView(topLabel, FrameLayout.LayoutParams(-1, 0))
         overviewView.callbacks = object : OverviewView.Callbacks {
             override fun onPageTap(page: Int) = exitOverview(page)
             override fun onTitleEdit(page: Int) = editPageTitle(page)
+            override fun onIconTap(page: Int, cell: Int) {
+                if (previewSort != null) return
+                val item = overviewView.cells.getOrNull(page)?.getOrNull(cell) ?: return
+                if (!selected.remove(item.id)) selected.add(item.id)
+                updateEditViews()
+            }
+            override fun onEyeTap(page: Int) {
+                snapshot?.pages?.getOrNull(page)?.let { app.model.setPageFlags(page, hidden = !it.hidden) }
+            }
+            override fun onLockTap(page: Int) {
+                snapshot?.pages?.getOrNull(page)?.let { app.model.setPageFlags(page, locked = !it.locked) }
+            }
+            override fun onIconLongPress(page: Int, cell: Int, x: Float, y: Float): Boolean {
+                if (previewSort != null) return false
+                val item = overviewView.cells.getOrNull(page)?.getOrNull(cell) ?: return false
+                selected.add(item.id)
+                startSelectionDrag(item, x, y)
+                return true
+            }
         }
         root.addView(scene, FrameLayout.LayoutParams(-1, -1))
         root.addView(dragLayer, FrameLayout.LayoutParams(-1, -1))
@@ -190,7 +233,11 @@ class Launcher : Activity() {
 
     override fun onKeyDown(keyCode: Int, event: android.view.KeyEvent): Boolean {
         if (keyCode == android.view.KeyEvent.KEYCODE_MENU && drag == null) {
-            if (inOverview) exitOverview(workspace.currentPage) else enterOverview()
+            when {
+                inEdit -> leaveEdit()
+                inOverview -> exitOverview(workspace.currentPage)
+                else -> enterOverview()
+            }
             return true
         }
         return super.onKeyDown(keyCode, event)
@@ -199,6 +246,7 @@ class Launcher : Activity() {
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
         // HOME while the overview is open goes back to the desktop
+        if (inEdit) leaveEdit()
         if (inOverview) exitOverview(workspace.currentPage)
     }
 
@@ -222,9 +270,186 @@ class Launcher : Activity() {
         relayout()
     }
 
-    /** The gear: edit mode (stage 7). */
-    private fun onGearTap() {
-        android.util.Log.i("SmtLauncher", "edit mode: not yet")
+    // ------------------------------------------------------------------ edit mode (A11: the overview gear)
+
+    private fun onGearTap() = enterEdit()
+
+    private fun enterEdit() {
+        if (!inOverview) return
+        inEdit = true
+        selected.clear()
+        overviewView.editMode = true
+        dock.visibility = View.INVISIBLE
+        toolbar.mode = org.smartiscan.launcher.ui.EditToolbar.Mode.TOOLS
+        toolbar.visibility = View.VISIBLE
+        topLabel.visibility = View.VISIBLE
+        window.insetsController?.hide(WindowInsets.Type.statusBars())
+        if (!getPreferences(MODE_PRIVATE).getBoolean("multiselect_notice", false)) {
+            android.widget.Toast.makeText(this, R.string.multiselect_first_notice, android.widget.Toast.LENGTH_LONG).show()
+            getPreferences(MODE_PRIVATE).edit().putBoolean("multiselect_notice", true).apply()
+        }
+        relayout()
+        updateEditViews()
+    }
+
+    private fun leaveEdit() {
+        if (previewSort != null) endSortPreview(false)
+        inEdit = false
+        selected.clear()
+        overviewView.editMode = false
+        overviewView.selected = emptySet()
+        toolbar.visibility = View.GONE
+        topLabel.visibility = View.GONE
+        dock.visibility = View.VISIBLE
+        window.insetsController?.show(WindowInsets.Type.statusBars())
+        relayout()
+    }
+
+    private fun appCount(): Int = snapshot?.cells?.sumOf { page -> page.count { it != null && it !is Item.Folder } } ?: 0
+
+    private fun updateEditViews() {
+        overviewView.selected = selected.toSet()
+        topLabel.text = when {
+            selectionDrag -> getString(R.string.selected_back)
+            previewSort != null -> getString(when (previewSort!!) {
+                SortKind.USAGE -> R.string.sort_preview_usage
+                SortKind.COLOR -> R.string.sort_preview_color
+                SortKind.INSTALL -> R.string.sort_preview_install
+                SortKind.CATEGORY -> R.string.sort_preview_category
+            })
+            else -> getString(R.string.multi_select_in_mode, selected.size, appCount())
+        }
+    }
+
+    private fun onToolbar(b: org.smartiscan.launcher.ui.EditToolbar.Button) {
+        when (b) {
+            org.smartiscan.launcher.ui.EditToolbar.Button.GEAR -> leaveEdit()
+            org.smartiscan.launcher.ui.EditToolbar.Button.SORT_USAGE -> startSortPreview(SortKind.USAGE)
+            org.smartiscan.launcher.ui.EditToolbar.Button.SORT_COLOR -> startSortPreview(SortKind.COLOR)
+            org.smartiscan.launcher.ui.EditToolbar.Button.SORT_INSTALL -> startSortPreview(SortKind.INSTALL)
+            org.smartiscan.launcher.ui.EditToolbar.Button.SORT_CATEGORY -> startSortPreview(SortKind.CATEGORY)
+            org.smartiscan.launcher.ui.EditToolbar.Button.CANCEL -> endSortPreview(false)
+            org.smartiscan.launcher.ui.EditToolbar.Button.CONFIRM -> endSortPreview(true)
+            else -> {}
+        }
+    }
+
+    /** A11 sort: preview first (TODO(verify): the A11 flip animation), confirm applies, cancel goes back. */
+    private fun startSortPreview(kind: SortKind) {
+        val s = snapshot ?: return
+        previewSort = kind
+        val sorted = s.cells.flatten().filterNotNull().sortedWith(Sorts.comparator(this, kind))
+        val per = s.grid.cells
+        overviewView.cells = sorted.chunked(per).map { page -> List(per) { page.getOrNull(it) } }.ifEmpty { listOf(List(per) { null }) }
+        overviewView.invalidate()
+        toolbar.mode = org.smartiscan.launcher.ui.EditToolbar.Mode.PREVIEW
+        updateEditViews()
+    }
+
+    private fun endSortPreview(apply: Boolean) {
+        val kind = previewSort ?: return
+        previewSort = null
+        if (apply) app.model.sortDesktop(Sorts.comparator(this, kind))
+        toolbar.mode = org.smartiscan.launcher.ui.EditToolbar.Mode.TOOLS
+        bind()
+        updateEditViews()
+    }
+
+    private fun startSelectionDrag(first: Item, x: Float, y: Float) {
+        val osp = overviewSpec ?: return
+        val sc = Design.scale(this)
+        selectionDrag = true
+        // dragged like a desktop cell, at overview size (TODO(verify): A11 shows the selection as a stack)
+        drag = DragState(first, WorkspaceModel.Loc(org.smartiscan.launcher.model.Container.DESKTOP, first.page, first.cell),
+            first.cell, osp.cellWidth * sc / 2, osp.cellHeight * sc / 2)
+        dragLayer.spec = osp
+        dragLayer.pageSpec = spec
+        dragLayer.bare = true
+        dragLayer.item = first
+        dragLayer.textureIndex = first.cell
+        dragLayer.showTrash = false
+        overviewView.lifted = selected.toSet()
+        toolbar.mode = org.smartiscan.launcher.ui.EditToolbar.Mode.DRAG
+        root.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+        updateEditViews()
+        dragLayer.cellX = x - osp.cellWidth * sc / 2
+        dragLayer.cellY = y - osp.cellHeight * sc / 2
+        dragLayer.invalidate()
+    }
+
+    private fun moveSelection(x: Float, y: Float) {
+        overviewView.hoverPage = overviewView.pageAt(x, y)
+        val loc = IntArray(2).also { toolbar.getLocationInWindow(it) }
+        toolbar.hover = toolbar.buttonAt(x, y - loc[1])
+    }
+
+    private fun endSelectionDrag(x: Float, y: Float, cancel: Boolean) {
+        selectionDrag = false
+        val loc = IntArray(2).also { toolbar.getLocationInWindow(it) }
+        val b = if (cancel) null else toolbar.buttonAt(x, y - loc[1])
+        val page = if (cancel) -1 else overviewView.pageAt(x, y)
+        val ids = selected.toList()
+        val s = snapshot
+        when {
+            b == org.smartiscan.launcher.ui.EditToolbar.Button.TRASH -> confirmUninstallMany(ids)
+            b == org.smartiscan.launcher.ui.EditToolbar.Button.FOLDER -> confirmCreateFolder(ids)
+            page >= 0 && s != null -> {
+                app.model.moveToPage(ids, page)
+                selected.clear()
+            }
+        }
+        overviewView.hoverPage = -1
+        overviewView.lifted = emptySet()
+        toolbar.hover = null
+        toolbar.mode = org.smartiscan.launcher.ui.EditToolbar.Mode.TOOLS
+        dragLayer.item = null
+        dragLayer.bare = false
+        dragLayer.spec = spec
+        dragLayer.invalidate()
+        updateEditViews()
+    }
+
+    private fun itemsOf(ids: List<Long>): List<Item> {
+        val all = (snapshot?.cells?.flatten() ?: emptyList()) + (snapshot?.dock ?: emptyList())
+        return ids.mapNotNull { id -> all.firstOrNull { it?.id == id } }
+    }
+
+    private fun confirmCreateFolder(ids: List<Long>) {
+        val items = itemsOf(ids)
+        val members = items.filter { it !is Item.Folder }
+        if (members.size < 2) {
+            android.widget.Toast.makeText(this, R.string.create_folder_too_few, android.widget.Toast.LENGTH_SHORT).show()
+            return
+        }
+        org.smartiscan.ui.app.AlertDialog.Builder(this)
+            .setTitle(R.string.create_folder_title)
+            .setMessage(getString(R.string.create_folder_message, members.first().title, members.size))
+            .setNegativeButton(R.string.cancel, null)
+            .setPositiveButton(R.string.ok) { _, _ ->
+                app.model.createFolder(ids, getString(R.string.folder_name))
+                selected.clear()
+                updateEditViews()
+            }
+            .show()
+    }
+
+    private fun confirmUninstallMany(ids: List<Long>) {
+        val pkgs = itemsOf(ids).filterIsInstance<Item.App>().map { it.component.packageName }.distinct().filter { pkg ->
+            try {
+                packageManager.getApplicationInfo(pkg, 0).flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM == 0
+            } catch (e: Exception) {
+                false
+            }
+        }
+        if (pkgs.isEmpty()) {
+            android.widget.Toast.makeText(this, R.string.uninstall_system_app, android.widget.Toast.LENGTH_SHORT).show()
+            return
+        }
+        org.smartiscan.ui.app.AlertDialog.Builder(this)
+            .setMessage(R.string.multi_uninstall_message)
+            .setNegativeButton(R.string.cancel, null)
+            .setPositiveButton(R.string.uninstall_confirm) { _, _ -> pkgs.forEach { uninstall(it) }; selected.clear(); updateEditViews() }
+            .show()
     }
 
     private fun editPageTitle(page: Int) {
@@ -331,6 +556,21 @@ class Launcher : Activity() {
 
     override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
         if (drag == null) return super.dispatchTouchEvent(ev)
+        if (selectionDrag) {
+            val d = drag!!
+            when (ev.actionMasked) {
+                android.view.MotionEvent.ACTION_MOVE -> {
+                    dragLayer.cellX = ev.x - d.grabX; dragLayer.cellY = ev.y - d.grabY; dragLayer.invalidate()
+                    moveSelection(ev.x, ev.y)
+                }
+                android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
+                    drag = null
+                    endSelectionDrag(ev.x, ev.y, ev.actionMasked == android.view.MotionEvent.ACTION_CANCEL)
+                    super.dispatchTouchEvent(android.view.MotionEvent.obtain(ev).apply { action = android.view.MotionEvent.ACTION_CANCEL })
+                }
+            }
+            return true
+        }
         when (ev.actionMasked) {
             android.view.MotionEvent.ACTION_MOVE -> moveDrag(ev.x, ev.y)
             android.view.MotionEvent.ACTION_UP -> endDrag(ev.x, ev.y, false)
@@ -419,7 +659,15 @@ class Launcher : Activity() {
             height = dotsH
             topMargin = ((sp.dockTop + DOTS_BELOW_DOCK_TOP) * scale).roundToInt() - dotsH / 2
         }.also { dots.layoutParams = it }
-        dock.spec = dockSpec; dock.pageSpec = sp; dock.scale = scale; dock.transparent = transparent; dock.grid = s.grid
+        dock.spec = dockSpec; dock.pageSpec = sp; dock.scale = scale
+        (toolbar.layoutParams as FrameLayout.LayoutParams).apply {
+            height = (osp.dockHeight * scale).roundToInt()
+            topMargin = (osp.dockTop * scale).roundToInt()
+        }.also { toolbar.layoutParams = it }
+        toolbar.spec = osp; toolbar.scale = scale
+        (topLabel.layoutParams as FrameLayout.LayoutParams).apply {
+            height = (osp.statusBar * scale).roundToInt()
+        }.also { topLabel.layoutParams = it }; dock.transparent = transparent; dock.grid = s.grid
         dots.spec = sp; dots.scale = scale
         dragLayer.spec = sp; dragLayer.scale = scale; dragLayer.transparent = transparent; dragLayer.grid = s.grid
         dragLayer.windowHeight = h - navPx
@@ -444,7 +692,13 @@ class Launcher : Activity() {
         dots.count = s.cells.size
         dots.visibility = if (transparent && !inOverview) View.VISIBLE else View.INVISIBLE
         overviewView.pages = s.pages
-        overviewView.cells = s.cells
+        if (previewSort == null) overviewView.cells = s.cells
+        if (inEdit) {
+            // the selection keeps only items that still exist
+            val ids = s.cells.flatten().mapNotNull { it?.id }.toSet()
+            selected.retainAll(ids)
+            updateEditViews()
+        }
         overviewView.invalidate()
         root.requestLayout()
     }

@@ -8,4 +8,16 @@
     <string name="page_title_dialog">Enter title</string>
     <string name="page_title_hint">No more than 30 characters</string>
     <string name="ok">OK</string>
+    <string name="multi_select_in_mode">%1$d/%2$d apps selected</string>
+    <string name="selected_back">Drop here to put back</string>
+    <string name="multiselect_first_notice">Touch and hold, then drag to move the selected apps</string>
+    <string name="sort_preview_usage">Preview: by usage</string>
+    <string name="sort_preview_color">Preview: by color</string>
+    <string name="sort_preview_install">Preview: by install time</string>
+    <string name="sort_preview_category">Preview: by category</string>
+    <string name="create_folder_title">New folder</string>
+    <string name="create_folder_message">Group “%1$s” and %2$d apps in all into a folder?</string>
+    <string name="create_folder_too_few">Select at least 2 apps to make a folder</string>
+    <string name="folder_name">Folder</string>
+    <string name="multi_uninstall_message">Delete the selected apps?</string>
 </resources>

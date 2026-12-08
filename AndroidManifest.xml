@@ -6,6 +6,8 @@
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.DELETE_PACKAGES" />
+    <!-- edit mode: sort by usage count -->
+    <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" />
     <!-- the wallpaper bitmap, blurred behind the cells of the gaussian themes (A11) -->
     <uses-permission android:name="android.permission.READ_WALLPAPER_INTERNAL" />
 

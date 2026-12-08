@@ -151,6 +151,76 @@ class WorkspaceModel(private val context: Context) {
         publish()
     }
 
+    /** Page flags (A11 edit mode: the eye hides a page, the lock locks it). */
+    fun setPageFlags(page: Int, hidden: Boolean? = null, locked: Boolean? = null) = worker.post {
+        val p = pages.getOrNull(page) ?: return@post
+        hidden?.let { p.hidden = it }
+        locked?.let { p.locked = it }
+        saveAll()
+        publish()
+    }
+
+    /** Moves [items] (by id) to the end of [page], in the given order (A11 edit mode drop on a page). */
+    fun moveToPage(ids: List<Long>, page: Int) = worker.post {
+        val moving = ids.mapNotNull { id -> takeOut(id) }
+        compactPages()
+        while (page >= cells.size) addPage()
+        var target = page
+        for (item in moving) {
+            var free = cells[target].indexOfFirst { it == null }
+            while (free < 0) {
+                target++
+                if (target >= cells.size) addPage()
+                free = cells[target].indexOfFirst { it == null }
+            }
+            set(Loc(Container.DESKTOP, target, free), item)
+        }
+        saveAll()
+        publish()
+    }
+
+    /**
+     * Makes a folder of [ids] (at least 2 apps or shortcuts; folders among them stay where they are, A11
+     * multi_create_folder_*). The folder takes the cell of the first item.
+     */
+    fun createFolder(ids: List<Long>, title: String) = worker.post {
+        val first = ids.firstNotNullOfOrNull { id -> locate(id) } ?: return@post
+        val firstLoc = Loc(first.container, first.page, first.cell)
+        val members = ids.mapNotNull { id -> locate(id)?.takeIf { it !is Item.Folder } }
+        if (members.size < 2) return@post
+        for (m in members) takeOut(m.id)
+        val folder = Item.Folder(nextId++, firstLoc.container, firstLoc.page, firstLoc.cell, title, members.toMutableList())
+        if (get(firstLoc) == null) set(firstLoc, folder) else append(folder)
+        saveAll()
+        publish()
+    }
+
+    /** Sorts the desktop items (not the dock) with [order] (A11 edit mode sort), pages in order. */
+    fun sortDesktop(order: Comparator<Item>) = worker.post {
+        val all = desktopItemsInOrder().sortedWith(order)
+        for (page in cells) java.util.Arrays.fill(page, null)
+        flow(all)
+        saveAll()
+        publish()
+    }
+
+    private fun locate(id: Long): Item? {
+        for (page in cells) for (it in page) if (it?.id == id) return it
+        for (it in dock) if (it?.id == id) return it
+        return null
+    }
+
+    /** Removes the item with [id] from wherever it is (desktop, dock or a folder) and returns it. */
+    private fun takeOut(id: Long): Item? {
+        for (page in cells) for (i in page.indices) if (page[i]?.id == id) return page[i].also { page[i] = null }
+        for (i in dock.indices) if (dock[i]?.id == id) return dock[i].also { dock[i] = null; compactDock() }
+        for (page in cells) for (it in page) if (it is Item.Folder) {
+            val c = it.items.indexOfFirst { x -> x.id == id }
+            if (c >= 0) return it.items.removeAt(c)
+        }
+        return null
+    }
+
     /** Drops empty pages at the end, keeping at least one. */
     fun trimPages() = worker.post {
         var changed = false
@@ -441,6 +511,7 @@ class WorkspaceModel(private val context: Context) {
     }
 
     private fun publish() {
+        dropEmptyFolders()
         compactPages()
         val s = Snapshot(
             grid, dockSlots, pages.map { it.copy() },

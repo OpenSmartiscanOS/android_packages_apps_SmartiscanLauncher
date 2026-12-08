@@ -60,8 +60,41 @@ class CellPainter(private val ctx: Context, private val skin: LauncherSkin, val 
         is Item.App -> icons.icon(item.component.flattenToString() + "#" + item.user.hashCode(), spec, scale, transparent) {
             icons.rawIcon(item.component, item.user)
         }
-        // folders and shortcuts: stage 6
+        is Item.Folder -> folderIcon(item, spec, scale, transparent)
+        // pinned shortcuts: stage 10
         else -> null
+    }
+
+    /**
+     * Folder icon (A11 folder preview): launcher.folder_<variant>_<2_2|3_3> over icon_size_with_shadow, the
+     * first 4 (2x2, up to 4 items) or 9 (3x3) icons at folder_preview_* (side, margins, spaces).
+     * TODO(verify): A11 chooses dark or light from the wallpaper; dark is used except transparent cells.
+     */
+    private fun folderIcon(f: Item.Folder, spec: LayoutSpec, scale: Float, transparent: Boolean): android.graphics.Bitmap? {
+        val small = f.items.size <= 4
+        val n = if (small) "2_2" else "3_3"
+        val key = "folder:" + f.items.take(9).joinToString(",") { (it as? Item.App)?.component?.flattenToShortString() ?: it.title } + ":$n"
+        return icons.cached("$key|${spec.i("icon_size_with_shadow")}|$scale|$transparent") {
+            val side = spec.f("icon_size_with_shadow") * scale
+            val b = android.graphics.Bitmap.createBitmap(side.toInt().coerceAtLeast(1), side.toInt().coerceAtLeast(1), android.graphics.Bitmap.Config.ARGB_8888)
+            val c = Canvas(b)
+            val grid = org.smartiscan.launcher.layout.GridMode.of(spec.rows * spec.cols) ?: org.smartiscan.launcher.layout.GridMode.G20
+            skin.grid("folder_${if (transparent) "trans" else "dark"}_$n", grid)?.let { it.setBounds(0, 0, b.width, b.height); it.draw(c) }
+            val per = if (small) 2 else 3
+            val sl = spec.f("folder_preview_icon_side_length_$n") * scale
+            val left = spec.f("folder_preview_left_margin_$n") * scale
+            val top = spec.f("folder_preview_top_margin_$n") * scale
+            val hs = spec.f("folder_preview_icon_horizontal_space_$n") * scale
+            val vs = spec.f("folder_preview_icon_vertical_space_$n") * scale
+            f.items.take(per * per).forEachIndexed { i, it ->
+                val d = (it as? Item.App)?.let { a -> icons.rawIcon(a.component, a.user) } ?: return@forEachIndexed
+                val x = left + (i % per) * (sl + hs)
+                val y = top + (i / per) * (sl + vs)
+                d.setBounds(x.toInt(), y.toInt(), (x + sl).toInt(), (y + sl).toInt())
+                d.draw(c)
+            }
+            b
+        }
     }
 
     companion object {

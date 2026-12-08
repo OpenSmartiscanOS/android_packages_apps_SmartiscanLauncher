@@ -8,5 +8,7 @@
         <permission name="android.permission.READ_WALLPAPER_INTERNAL" />
         <!-- dragging an app onto the trash deletes it after the A11 style confirmation -->
         <permission name="android.permission.DELETE_PACKAGES" />
+        <!-- edit mode: sort by usage count -->
+        <permission name="android.permission.PACKAGE_USAGE_STATS" />
     </privapp-permissions>
 </permissions>

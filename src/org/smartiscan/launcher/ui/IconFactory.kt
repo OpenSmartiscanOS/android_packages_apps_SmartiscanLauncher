@@ -43,6 +43,14 @@ class IconFactory(private val ctx: Context, private val skin: LauncherSkin) {
         return b
     }
 
+    /** A ready bitmap under [key] (folder previews). */
+    fun cached(key: String, make: () -> Bitmap?): Bitmap? {
+        cache.get(key)?.let { return it }
+        val b = make() ?: return null
+        cache.put(key, b)
+        return b
+    }
+
     private fun withShadow(d: Drawable, iconPx: Float, sidePx: Float, scale: Float, transparent: Boolean): Bitmap {
         val icon = iconPx.roundToInt().coerceAtLeast(1)
         val side = sidePx.roundToInt().coerceAtLeast(icon)

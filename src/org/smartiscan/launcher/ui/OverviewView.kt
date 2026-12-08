@@ -21,11 +21,31 @@ import org.smartiscan.launcher.model.Page
  * with the cells (the single page drawing scaled by overview cell / page cell, no names).
  * TODO(verify): the page body of A11 (blurred background under launcher.page_mask), the zoom animation.
  */
+private const val UNSELECTED_ALPHA = 140
+
 class OverviewView(context: Context, private val painter: CellPainter, private val skin: LauncherSkin) : View(context) {
     interface Callbacks {
         fun onPageTap(page: Int)
         fun onTitleEdit(page: Int)
+        /** Edit mode: an icon tapped (selects it), the eye or the lock of a page. */
+        fun onIconTap(page: Int, cell: Int) {}
+        fun onEyeTap(page: Int) {}
+        fun onLockTap(page: Int) {}
+        /** Edit mode: long press on an icon; true if a drag starts. */
+        fun onIconLongPress(page: Int, cell: Int, x: Float, y: Float): Boolean = false
     }
+
+    /** A11 edit mode (the gear of the overview): eye and lock per page, selection, faded icons. */
+    var editMode = false
+        set(v) { field = v; invalidate() }
+    var selected: Set<Long> = emptySet()
+        set(v) { field = v; invalidate() }
+    /** Page under a dragged selection (A11 draws it lighter with a frame). */
+    var hoverPage = -1
+        set(v) { if (field != v) { field = v; invalidate() } }
+    /** Items being dragged: not drawn in their cells. */
+    var lifted: Set<Long> = emptySet()
+        set(v) { field = v; invalidate() }
 
     var callbacks: Callbacks? = null
     var spec: LayoutSpec? = null
@@ -69,7 +89,7 @@ class OverviewView(context: Context, private val painter: CellPainter, private v
             val p = firstPage + i
             val (title, body) = tile(i)
             painter.drawTexture(canvas, skin.grid("title", grid), title.left, title.top, title.right, title.bottom)
-            pages.getOrNull(p)?.title?.takeIf { it.isNotEmpty() }?.let { t ->
+            pages.getOrNull(p)?.title?.takeIf { it.isNotEmpty() && !editMode }?.let { t ->
                 val fm = titlePaint.fontMetrics
                 val x = title.left + s.f("page_title_name_spacing_left") * scale
                 val maxW = s.f("max_title_name_length") * scale
@@ -78,8 +98,21 @@ class OverviewView(context: Context, private val painter: CellPainter, private v
             }
             val ew = s.f("edit_icon_width") * scale
             val eh = s.f("edit_icon_height") * scale
-            // A11: the pencil only on pages that exist
-            if (p < cells.size) painter.drawTexture(canvas, skin.grid("edit_icon", grid), title.right - ew, title.centerY() - eh / 2, title.right, title.centerY() + eh / 2)
+            if (editMode) {
+                if (p < cells.size) {
+                    val pg = pages.getOrNull(p)
+                    val yw = s.f("eye_icon_width") * scale
+                    val yh = s.f("eye_icon_height") * scale
+                    painter.drawTexture(canvas, skin.grid(if (pg?.hidden == true) "eye_close" else "eye_open", grid), title.left, title.centerY() - yh / 2, title.left + yw, title.centerY() + yh / 2)
+                    val lw = s.f("lock_icon_width") * scale
+                    val lh = s.f("lock_icon_height") * scale
+                    painter.drawTexture(canvas, skin.grid(if (pg?.locked == true) "lock_close" else "lock_open", grid), title.right - lw, title.centerY() - lh / 2, title.right, title.centerY() + lh / 2)
+                }
+            } else if (p < cells.size) {
+                // A11: the pencil only on pages that exist
+                painter.drawTexture(canvas, skin.grid("edit_icon", grid), title.right - ew, title.centerY() - eh / 2, title.right, title.centerY() + eh / 2)
+            }
+            if (p == hoverPage) canvas.drawRect(RectF(title.left, title.top, body.right, body.bottom), hoverPaint)
             // the body: the page as on the desktop, scaled into the tile
             val k = (s.cellWidth / ps.cellWidth)
             canvas.save()
@@ -94,12 +127,24 @@ class OverviewView(context: Context, private val painter: CellPainter, private v
                 val h = s.cellHeight * scale
                 if (!transparent) painter.drawTexture(canvas, skin.cellTexture(idx, grid), l, t, l + w, t + h)
                 val item = page.getOrNull(idx) ?: continue
-                canvas.save()
+                if (item.id in lifted) continue
+                val sel = item.id in selected
+                // TODO(verify): A11 fade of the unselected icons in edit mode
+                if (editMode && !sel) canvas.saveLayerAlpha(l, t, l + w, t + h, UNSELECTED_ALPHA) else canvas.save()
                 canvas.translate(l + w / 2, t + h / 2)
                 canvas.scale(k, s.cellHeight / ps.cellHeight)
                 val pw = ps.cellWidth * scale
                 val ph = ps.cellHeight * scale
                 painter.drawItem(canvas, item, -pw / 2, -ph / 2, pw, ph, ps, scale, transparent, showName = false)
+                if (editMode && sel) {
+                    // the check (launcher.brick_selected, brick_selected_* of the page) at the icon's top right
+                    val bw = ps.f("brick_selected_width") * scale
+                    val bh = ps.f("brick_selected_height") * scale
+                    val icon = ps.f("icon_size_origin") * scale
+                    val cx = icon * 0.42f - bw * 0.16f
+                    val cy = -ps.f("icon_offset_y") * scale - icon * 0.5f - bh * 0.1f
+                    painter.drawTexture(canvas, skin.grid("brick_selected", grid), cx - bw / 2, cy, cx + bw / 2, cy + bh)
+                }
                 canvas.restore()
             }
             canvas.restore()
@@ -107,10 +152,65 @@ class OverviewView(context: Context, private val painter: CellPainter, private v
     }
 
     private val bodyPaint = Paint().apply { color = 0x24FFFFFF }
+    private val hoverPaint = Paint().apply { color = 0x30FFFFFF }
+
+    /** Page tile (index on the whole desktop) at a point, or -1. */
+    fun pageAt(x: Float, y: Float): Int {
+        if (spec == null) return -1
+        for (i in 0 until perScreen) {
+            val (title, body) = tile(i)
+            if (x >= title.left && x <= body.right && y >= title.top && y <= body.bottom) return firstPage + i
+        }
+        return -1
+    }
+
+    /** Cell under a point in tile of page [p], or -1. */
+    private fun cellAt(p: Int, x: Float, y: Float): Int {
+        val s = spec ?: return -1
+        val ps = pageSpec ?: return -1
+        val (_, body) = tile(p - firstPage)
+        if (!body.contains(x, y)) return -1
+        val col = ((x - body.left) / (s.cellWidth * scale)).toInt().coerceIn(0, ps.cols - 1)
+        val row = ((y - body.top) / (s.cellHeight * scale)).toInt().coerceIn(0, ps.rows - 1)
+        return row * ps.cols + col
+    }
+
+    private var downX = 0f
+    private var downY = 0f
+    private var longPressed = false
+    private val longPress = Runnable {
+        val p = pageAt(downX, downY)
+        if (!editMode || p < 0 || p >= cells.size) return@Runnable
+        val c = cellAt(p, downX, downY)
+        if (c >= 0 && cells[p].getOrNull(c) != null && callbacks?.onIconLongPress(p, c, downX, downY) == true) longPressed = true
+    }
 
     override fun onTouchEvent(e: MotionEvent): Boolean {
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                // outside the tiles (the dock below) is not ours
+                if (pageAt(e.x, e.y) < 0) return false
+                downX = e.x; downY = e.y; longPressed = false
+                postDelayed(longPress, android.view.ViewConfiguration.getLongPressTimeout().toLong())
+            }
+            MotionEvent.ACTION_MOVE -> if (kotlin.math.abs(e.x - downX) > 20 || kotlin.math.abs(e.y - downY) > 20) removeCallbacks(longPress)
+            MotionEvent.ACTION_CANCEL -> removeCallbacks(longPress)
+        }
         if (e.actionMasked != MotionEvent.ACTION_UP) return true
+        removeCallbacks(longPress)
+        if (longPressed) return true
         if (spec == null) return true
+        if (editMode) {
+            val p = pageAt(e.x, e.y)
+            if (p < 0 || p >= cells.size) return true
+            val (title, _) = tile(p - firstPage)
+            when {
+                title.contains(e.x, e.y) && e.x < title.left + spec!!.f("eye_icon_width") * scale -> callbacks?.onEyeTap(p)
+                title.contains(e.x, e.y) && e.x > title.right - spec!!.f("lock_icon_width") * scale -> callbacks?.onLockTap(p)
+                else -> cellAt(p, e.x, e.y).takeIf { it >= 0 }?.let { callbacks?.onIconTap(p, it) }
+            }
+            return true
+        }
         for (i in 0 until perScreen) {
             val p = firstPage + i
             val (title, body) = tile(i)
