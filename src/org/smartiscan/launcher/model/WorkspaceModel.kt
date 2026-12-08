@@ -117,7 +117,7 @@ class WorkspaceModel(private val context: Context) {
             list.add(to.cell.coerceAtMost(list.size), item)
             dock = arrayOfNulls(dockSlots)
             list.forEachIndexed { i, it -> dock[i] = it.also { x -> x.container = Container.DOCK; x.cell = i } }
-        } else if (target == null && to.container == Container.DESKTOP) {
+        } else if ((target == null || from.container !in listOf(Container.DESKTOP, Container.DOCK)) && to.container == Container.DESKTOP) {
             // onto an empty cell: to the end of that page (A11 pages have no holes)
             set(from, null)
             if (from.container == Container.DESKTOP) compactPages()
@@ -133,6 +133,7 @@ class WorkspaceModel(private val context: Context) {
             set(to, item)
         }
         if (from.container == Container.DOCK) compactDock()
+        dropEmptyFolders()
         saveAll()
         publish()
     }
@@ -221,6 +222,13 @@ class WorkspaceModel(private val context: Context) {
         return null
     }
 
+    /** Renames folder [id] (A11 命名文件夹标题). */
+    fun setFolderTitle(id: Long, title: String) = worker.post {
+        folderOf(id)?.title = title.take(30)
+        saveAll()
+        publish()
+    }
+
     /** Drops empty pages at the end, keeping at least one. */
     fun trimPages() = worker.post {
         var changed = false
@@ -235,12 +243,27 @@ class WorkspaceModel(private val context: Context) {
         }
     }
 
+    private fun folderOf(id: Long): Item.Folder? =
+        (cells.flatMap { it.toList() } + dock.toList()).firstOrNull { it?.id == id } as? Item.Folder
+
     private fun get(l: Loc): Item? = when (l.container) {
         Container.DOCK -> dock.getOrNull(l.cell)
-        else -> cells.getOrNull(l.page)?.getOrNull(l.cell)
+        Container.DESKTOP -> cells.getOrNull(l.page)?.getOrNull(l.cell)
+        else -> folderOf(l.container)?.items?.getOrNull(l.cell)
     }
 
     private fun set(l: Loc, item: Item?) {
+        if (l.container != Container.DOCK && l.container != Container.DESKTOP) {
+            // a folder: null removes, an item is inserted at the position
+            val f = folderOf(l.container) ?: return
+            if (item == null) {
+                if (l.cell in f.items.indices) f.items.removeAt(l.cell)
+            } else {
+                f.items.add(l.cell.coerceIn(0, f.items.size), item)
+                item.container = f.id
+            }
+            return
+        }
         if (l.container == Container.DOCK) {
             if (l.cell in dock.indices) dock[l.cell] = item
         } else {

@@ -6,8 +6,7 @@
     <string name="cancel">取消</string>
     <string name="uninstall_system_app">系统应用不能删除</string>
     <string name="page_title_dialog">命名板块标题</string>
-    <string name="page_title_hint">最多输入 30 个字</string>
-    <string name="ok">确定</string>
+    <string name="ok">确认</string>
     <string name="multi_select_in_mode">已选择 [%1$d/%2$d] 个应用程序</string>
     <string name="selected_back">拖放至这里放回原处</string>
     <string name="multiselect_first_notice">长按并拖拽可移动选中的应用</string>
@@ -15,9 +14,11 @@
     <string name="sort_preview_color">预览：按色彩排序</string>
     <string name="sort_preview_install">预览：按安装时间排序</string>
     <string name="sort_preview_category">预览：按分类排序</string>
-    <string name="create_folder_title">创建文件夹</string>
+    <string name="create_folder_title">提示</string>
     <string name="create_folder_message">是否将“%1$s”等 %2$d 个应用成组为一个文件夹？</string>
+    <string name="create_folder_message_with_folder">是否将“%1$s”等 %2$d 个应用成组为一个文件夹？\n\n已选中的文件夹将会恢复原位，不会合并进新创建的文件夹中</string>
     <string name="create_folder_too_few">至少选择 2 个应用才能创建文件夹</string>
     <string name="folder_name">文件夹</string>
     <string name="multi_uninstall_message">是否删除选中的应用？</string>
+    <string name="folder_title_dialog">命名文件夹标题</string>
 </resources>

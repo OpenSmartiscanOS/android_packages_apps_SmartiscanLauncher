@@ -16,6 +16,7 @@ import org.smartiscan.launcher.model.Item
 class CellPainter(private val ctx: Context, private val skin: LauncherSkin, val icons: IconFactory) {
     private val text = TextPaint(Paint.ANTI_ALIAS_FLAG)
     private val darkText = TextPaint(Paint.ANTI_ALIAS_FLAG)
+    private val folderText = TextPaint(Paint.ANTI_ALIAS_FLAG)
     private val bitmapPaint = Paint(Paint.FILTER_BITMAP_FLAG)
 
     /** Per spec and theme: call after a theme or layout change. */
@@ -29,6 +30,10 @@ class CellPainter(private val ctx: Context, private val skin: LauncherSkin, val 
         darkText.color = skin.color("def_apps_text_color_light", 0x9E000000.toInt())
         darkText.setShadowLayer(skin.textShadowRadius * scale, skin.textShadowDx * scale, skin.textShadowDy * scale,
             skin.color("def_apps_shadow_color_light", 0))
+        // names in an open folder (A11 TextNode folder paint): app_name_color_in_folder, no shadow
+        folderText.set(text)
+        folderText.color = skin.color("app_name_color_in_folder", 0x9A262638.toInt())
+        folderText.clearShadowLayer()
     }
 
     fun drawTexture(c: Canvas, d: Drawable?, l: Float, t: Float, r: Float, b: Float) {
@@ -41,8 +46,9 @@ class CellPainter(private val ctx: Context, private val skin: LauncherSkin, val 
     fun drawItem(
         c: Canvas, item: Item, l: Float, t: Float, w: Float, h: Float,
         spec: LayoutSpec, scale: Float, transparent: Boolean, showName: Boolean = true, dark: Boolean = false,
+        inFolder: Boolean = false,
     ) {
-        val text = if (dark) darkText else text
+        val text = if (inFolder) folderText else if (dark) darkText else text
         val cx = l + w / 2f
         val cy = t + h / 2f
         val offset = spec.f(if (showName) "icon_offset_y" else "icon_offset_y_without_app_name") * scale

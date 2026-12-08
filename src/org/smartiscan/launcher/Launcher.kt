@@ -39,6 +39,7 @@ class Launcher : Activity() {
     private lateinit var dots: PageDots
     private lateinit var scene: FrameLayout
     private lateinit var dragLayer: DragLayer
+    private lateinit var folderView: org.smartiscan.launcher.ui.FolderView
     private lateinit var overviewView: OverviewView
     private var overviewSpec: LayoutSpec? = null
     private var inOverview = false
@@ -85,6 +86,7 @@ class Launcher : Activity() {
         // Back on the home screen does nothing (it must not finish the home activity)
         onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT) {
             when {
+                folderView.visibility == View.VISIBLE -> closeFolder()
                 previewSort != null -> endSortPreview(false)
                 inEdit -> leaveEdit()
                 inOverview -> exitOverview(workspace.currentPage)
@@ -139,7 +141,24 @@ class Launcher : Activity() {
             }
         }
         root.addView(scene, FrameLayout.LayoutParams(-1, -1))
+        folderView = org.smartiscan.launcher.ui.FolderView(this, painter, skin).apply { visibility = View.GONE }
+        root.addView(folderView, FrameLayout.LayoutParams(-1, -1))
         root.addView(dragLayer, FrameLayout.LayoutParams(-1, -1))
+        folderView.callbacks = object : org.smartiscan.launcher.ui.FolderView.Callbacks {
+            override fun onItemTap(folder: Item.Folder, index: Int) {
+                folder.items.getOrNull(index)?.let { launch(it, folderView, -1) }
+            }
+            override fun onItemLongPress(folder: Item.Folder, index: Int, x: Float, y: Float): Boolean {
+                val item = folder.items.getOrNull(index) ?: return false
+                val sp = spec ?: return false
+                val sc = Design.scale(this@Launcher)
+                closeFolder()
+                startDrag(DragState(item, WorkspaceModel.Loc(folder.id, 0, index), 0, sp.cellWidth * sc / 2, sp.cellHeight * sc / 2), x, y)
+                return true
+            }
+            override fun onTitleTap(folder: Item.Folder) = editFolderTitle(folder)
+            override fun onClose() = closeFolder()
+        }
         root.setOnApplyWindowInsetsListener { _, insets ->
             statusPx = insets.getInsets(WindowInsets.Type.statusBars()).top
             // only a 3-button bar takes room (A11 IS_NAVIGATION_BAR); gesture navigation draws over us
@@ -246,6 +265,7 @@ class Launcher : Activity() {
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
         // HOME while the overview is open goes back to the desktop
+        closeFolder()
         if (inEdit) leaveEdit()
         if (inOverview) exitOverview(workspace.currentPage)
     }
@@ -423,7 +443,8 @@ class Launcher : Activity() {
         }
         org.smartiscan.ui.app.AlertDialog.Builder(this)
             .setTitle(R.string.create_folder_title)
-            .setMessage(getString(R.string.create_folder_message, members.first().title, members.size))
+            .setMessage(getString(if (members.size < items.size) R.string.create_folder_message_with_folder else R.string.create_folder_message,
+                members.first().title, members.size))
             .setNegativeButton(R.string.cancel, null)
             .setPositiveButton(R.string.ok) { _, _ ->
                 app.model.createFolder(ids, getString(R.string.folder_name))
@@ -454,18 +475,8 @@ class Launcher : Activity() {
 
     private fun editPageTitle(page: Int) {
         if (page >= (snapshot?.pages?.size ?: 0)) return
-        val edit = android.widget.EditText(this).apply {
-            setText(snapshot?.pages?.getOrNull(page)?.title ?: "")
-            hint = getString(R.string.page_title_hint)
-            filters = arrayOf(android.text.InputFilter.LengthFilter(30))
-            setSingleLine()
-        }
-        org.smartiscan.ui.app.AlertDialog.Builder(this)
-            .setTitle(R.string.page_title_dialog)
-            .setView(edit)
-            .setNegativeButton(R.string.cancel, null)
-            .setPositiveButton(R.string.ok) { _, _ -> app.model.setPageTitle(page, edit.text.toString().trim()) }
-            .show()
+        org.smartiscan.launcher.ui.EditTitleDialog.show(this, skin, R.string.page_title_dialog,
+            snapshot?.pages?.getOrNull(page)?.title ?: "") { app.model.setPageTitle(page, it) }
     }
 
     private var dockDownX = 0f
@@ -691,6 +702,7 @@ class Launcher : Activity() {
         dock.invalidate()
         dots.count = s.cells.size
         dots.visibility = if (transparent && !inOverview) View.VISIBLE else View.INVISIBLE
+        folderView.folder?.let { open -> (s.cells.flatten() + s.dock).firstOrNull { it?.id == open.id }.let { f -> if (f is Item.Folder) folderView.folder = f else closeFolder() } }
         overviewView.pages = s.pages
         if (previewSort == null) overviewView.cells = s.cells
         if (inEdit) {
@@ -703,7 +715,48 @@ class Launcher : Activity() {
         root.requestLayout()
     }
 
+    private fun openFolder(f: Item.Folder) {
+        val h = root.height
+        val scale = Design.scale(this)
+        val windowH = ((h - navPx) / scale).roundToInt()
+        val forced = android.provider.Settings.Secure.getInt(contentResolver, LauncherSettings.DEBUG_STATUS_BAR, 0)
+        val statusH = ((if (forced > 0) forced else statusPx) / scale).roundToInt()
+        folderView.spec = LayoutSpec.folder(app.tables, windowH, statusH)
+        folderView.scale = scale
+        folderView.folder = f
+        folderView.visibility = View.VISIBLE
+        painter.configure(folderView.spec!!, scale)
+        showDesktop(false)
+    }
+
+    /** A11: an open folder hides the desktop cells, dock and dots; only the backdrop stays. */
+    private fun showDesktop(show: Boolean) {
+        val a = if (show) 1f else 0f
+        workspace.alpha = a
+        dock.alpha = a
+        dots.alpha = a
+    }
+
+    private fun closeFolder() {
+        if (folderView.visibility != View.VISIBLE) return
+        folderView.visibility = View.GONE
+        folderView.folder = null
+        spec?.let { painter.configure(it, Design.scale(this)) }
+        showDesktop(true)
+    }
+
+    private fun editFolderTitle(f: Item.Folder) {
+        // A11: an empty title falls back to folder_name
+        org.smartiscan.launcher.ui.EditTitleDialog.show(this, skin, R.string.folder_title_dialog, f.title) {
+            app.model.setFolderTitle(f.id, it.ifEmpty { getString(R.string.folder_name) })
+        }
+    }
+
     private fun launch(item: Item, from: View, cell: Int) {
+        if (item is Item.Folder) {
+            openFolder(item)
+            return
+        }
         if (item !is Item.App) return
         val r = Rect()
         from.getGlobalVisibleRect(r)

@@ -110,7 +110,14 @@ class LayoutSpec private constructor(
         /** The page of an open folder: the 9 grid with the "_folder" keys (A11 PAGE_1_3X3_MODE_FOLDER). */
         fun folder(tables: LayoutTables, windowHeight: Int, statusBar: Int): LayoutSpec {
             val table = tables.tableFor(windowHeight)
-            val values = withSuffix(tables.mode(table, 9), "_folder").toMutableMap()
+            val raw = tables.mode(table, 9)
+            val values = withSuffix(raw, "_folder").toMutableMap()
+            // A11 makes each icon texture once with the 3x3 sizes (icon_size_origin in icon_size_with_shadow)
+            // and stretches it to the quad of the mode; the folder quad is icon_size_with_shadow_folder
+            val base = raw["icon_size_with_shadow"] ?: 0
+            val origin = raw["icon_size_origin"] ?: 0
+            val quad = values["icon_size_with_shadow"] ?: 0
+            if (base > 0 && origin > 0) values["icon_size_origin"] = (origin * quad + base / 2) / base
             // A11 initAfterLoadRes: the folder page starts under the status bar on its own
             values["page_view_margin_top"] = (values["page_view_margin_top"] ?: 0) - statusBar
             val spec = LayoutSpec(values, 1080, windowHeight, statusBar, 3, 3, 1, 1)

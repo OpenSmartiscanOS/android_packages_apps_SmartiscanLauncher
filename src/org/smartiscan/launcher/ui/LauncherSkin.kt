@@ -21,6 +21,9 @@ class LauncherSkin(private val ctx: Context) {
 
     fun tex(name: String): Drawable? = tm.getDrawable("launcher.tex.$name")
 
+    /** A launcher resource outside the textures (launcher.<name>). */
+    fun drawable(name: String): Drawable? = tm.getDrawable("launcher.$name")
+
     /** A11 aero/trans/glime: cells over the blurred wallpaper instead of launcher.tex.background. */
     val gaussian: Boolean get() = tm.getInt("launcher.gaussian", 0) == 1
 

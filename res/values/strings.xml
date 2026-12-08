@@ -5,8 +5,7 @@
     <string name="uninstall_confirm">Delete</string>
     <string name="cancel">Cancel</string>
     <string name="uninstall_system_app">System apps cannot be deleted</string>
-    <string name="page_title_dialog">Enter title</string>
-    <string name="page_title_hint">No more than 30 characters</string>
+    <string name="page_title_dialog">Enter Title</string>
     <string name="ok">OK</string>
     <string name="multi_select_in_mode">%1$d/%2$d apps selected</string>
     <string name="selected_back">Drop here to put back</string>
@@ -15,9 +14,11 @@
     <string name="sort_preview_color">Preview: by color</string>
     <string name="sort_preview_install">Preview: by install time</string>
     <string name="sort_preview_category">Preview: by category</string>
-    <string name="create_folder_title">New folder</string>
-    <string name="create_folder_message">Group “%1$s” and %2$d apps in all into a folder?</string>
-    <string name="create_folder_too_few">Select at least 2 apps to make a folder</string>
+    <string name="create_folder_title">Notice</string>
+    <string name="create_folder_message">Do you want to create a folder with %2$d apps including %1$s?</string>
+    <string name="create_folder_message_with_folder">Do you want to create a folder with %2$d apps including %1$s? \n\nFolders selected will be put back instead of being merged as a sub-folder</string>
+    <string name="create_folder_too_few">Select at least 2 apps to create a folder</string>
     <string name="folder_name">Folder</string>
     <string name="multi_uninstall_message">Delete the selected apps?</string>
+    <string name="folder_title_dialog">Enter Title</string>
 </resources>

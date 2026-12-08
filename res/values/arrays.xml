@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- suggestions of the title dialog (A11 pre_title_list) -->
+    <string-array name="pre_title_list">
+        <item>Games</item>
+        <item>Utilities</item>
+        <item>News</item>
+        <item>Tools</item>
+        <item>Transportation</item>
+        <item>Media</item>
+        <item>Productivity</item>
+        <item>Education</item>
+        <item>Communication</item>
+        <item>Parenting</item>
+        <item>Finance</item>
+        <item>Readings</item>
+    </string-array>
+</resources>
