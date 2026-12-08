@@ -1,0 +1,37 @@
+// P1.1: org.smartiscan.launcher, a rewrite of the A11 launcher (LauncherSmartisanNew).
+// Public and system APIs only, plus the Smartiscan SDK and design system libraries.
+
+package {
+    default_applicable_licenses: ["Android-Apache-2.0"],
+}
+
+android_app {
+    name: "SmartiscanLauncher",
+    srcs: ["src/**/*.kt"],
+    resource_dirs: ["res"],
+    manifest: "AndroidManifest.xml",
+    sdk_version: "system_current",
+    min_sdk_version: "36",
+    libs: [
+        "org.smartiscan.ui.stubs.system",
+        "org.smartiscan.sdk.stubs.system",
+    ],
+    uses_libs: [
+        "org.smartiscan.ui",
+        "org.smartiscan.sdk",
+    ],
+    system_ext_specific: true,
+    privileged: true,
+    certificate: "platform",
+    required: ["privapp-permissions-org.smartiscan.launcher.xml"],
+    optimize: {
+        enabled: false,
+    },
+}
+
+prebuilt_etc {
+    name: "privapp-permissions-org.smartiscan.launcher.xml",
+    src: "privapp-permissions-org.smartiscan.launcher.xml",
+    sub_dir: "permissions",
+    system_ext_specific: true,
+}

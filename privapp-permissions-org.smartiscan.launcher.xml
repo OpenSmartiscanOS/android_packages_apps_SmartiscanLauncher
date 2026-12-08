@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Privileged permissions of the Smartiscan launcher (P1.1). -->
+<permissions>
+    <privapp-permissions package="org.smartiscan.launcher">
+        <!-- launcher settings (smartiscan_launcher_*) live in Settings.Secure -->
+        <permission name="android.permission.WRITE_SECURE_SETTINGS" />
+    </privapp-permissions>
+</permissions>
