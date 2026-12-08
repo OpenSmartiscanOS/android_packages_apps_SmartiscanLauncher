@@ -42,8 +42,9 @@ class Launcher : Activity() {
     private var navPx = 0
 
     private val listener = WorkspaceModel.Listener { s ->
+        val gridChanged = snapshot?.grid != s.grid
         snapshot = s
-        bind()
+        if (gridChanged) relayout() else bind()
     }
     private val wallpaperReceiver = object : android.content.BroadcastReceiver() {
         override fun onReceive(c: android.content.Context, i: android.content.Intent) = backdrop.onWallpaperChanged()
