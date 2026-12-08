@@ -29,6 +29,12 @@ object LauncherSettings {
 
     fun transparent(cr: ContentResolver): Boolean = Settings.Secure.getInt(cr, TRANSPARENT, 0) == 1
 
+    /**
+     * A11 Settings.Global launcher_switching_orientation (SLIDE_DOCK_ACTION_TYPE): 0 = a fling to the right on
+     * the dock opens the page overview and to the left goes back; 1 = the other way round.
+     */
+    const val SWITCHING_ORIENTATION = "smartiscan_launcher_switching_orientation"
+
     /** A11 Settings.Global unlock animation switch (UnlockAnimationXML after the keyguard); 1 = on. */
     const val UNLOCK_ANIM = "smartiscan_launcher_unlock_anim"
 

@@ -210,8 +210,11 @@ class Launcher : Activity() {
             dock.hidden = item
         }
         dock.setOnTouchListener { v, e ->
+            dockVelocity.addMovement(e)
             when (e.actionMasked) {
                 android.view.MotionEvent.ACTION_DOWN -> {
+                    dockVelocity.clear()
+                    dockVelocity.addMovement(e)
                     dockDownX = e.x; dockDownY = e.y; dockLongPressed = false
                     v.postDelayed(dockLongPress, android.view.ViewConfiguration.getLongPressTimeout().toLong())
                 }
@@ -219,6 +222,7 @@ class Launcher : Activity() {
                     if (kotlin.math.abs(e.x - dockDownX) > 20 || kotlin.math.abs(e.y - dockDownY) > 20) v.removeCallbacks(dockLongPress)
                 android.view.MotionEvent.ACTION_UP -> {
                     v.removeCallbacks(dockLongPress)
+                    if (!dockLongPressed && dockFling(e)) return@setOnTouchListener true
                     if (inOverview && dock.onGear(e.x)) onGearTap()
                     else if (!dockLongPressed) snapshot?.dock?.getOrNull(dock.slotAt(e.x))?.let { launch(it, v, -1) }
                 }
@@ -524,6 +528,90 @@ class Launcher : Activity() {
             snapshot?.pages?.getOrNull(page)?.title ?: "") { app.model.setPageTitle(page, it) }
     }
 
+    private val dockVelocity: android.view.VelocityTracker = android.view.VelocityTracker.obtain()
+
+    /**
+     * A11 Dock.onTouchEvent: a horizontal fling (more across than up or down, faster than 600 design px/s)
+     * opens the page overview or goes back to the desktop (direction: launcher_switching_orientation).
+     * TODO(verify): A11 bounces the pages for a fling the other way (Workspace.w0 / x0); not done.
+     */
+    private fun dockFling(e: android.view.MotionEvent): Boolean {
+        if (inEdit || drag != null || overviewView.floatPage >= 0) return false
+        if (kotlin.math.abs(e.x - dockDownX) <= kotlin.math.abs(e.y - dockDownY)) return false
+        dockVelocity.computeCurrentVelocity(1000)
+        val vx = dockVelocity.xVelocity / Design.scale(this)
+        if (kotlin.math.abs(vx) <= DOCK_FLING) return false
+        val forward = (vx > 0) == (android.provider.Settings.Secure.getInt(contentResolver, LauncherSettings.SWITCHING_ORIENTATION, 0) == 0)
+        when {
+            !inOverview && forward -> enterOverview()
+            inOverview && !forward -> exitOverview(modelPage(workspace.currentPage))
+            else -> return false
+        }
+        return true
+    }
+
+    // ------------------------------------------------------------------ pinch (A11 GestureDetector C1286g0)
+
+    private class Sample(val t: Long, val ids: IntArray, val xs: FloatArray, val ys: FloatArray)
+    private val pinchSamples = ArrayDeque<Sample>()
+    private var pinchConsumed = false
+
+    /**
+     * A11 C1286g0.f: over the last 800 ms the fingers' moves along their direction from the centre are
+     * summed; beyond pinch_scale_threshold (200 design px) together opens the page overview, apart goes back.
+     */
+    override fun dispatchTouchEvent(e: android.view.MotionEvent): Boolean {
+        when (e.actionMasked) {
+            android.view.MotionEvent.ACTION_DOWN -> { pinchSamples.clear(); pinchConsumed = false }
+            android.view.MotionEvent.ACTION_POINTER_DOWN, android.view.MotionEvent.ACTION_MOVE -> if (e.pointerCount >= 2 && !pinchConsumed) {
+                val n = e.pointerCount
+                pinchSamples.addLast(Sample(e.eventTime, IntArray(n) { e.getPointerId(it) }, FloatArray(n) { e.getX(it) }, FloatArray(n) { e.getY(it) }))
+                while (pinchSamples.size > 1 && e.eventTime - pinchSamples.first().t > PINCH_WINDOW_MS) pinchSamples.removeFirst()
+                val v = pinchAmount() / Design.scale(this)
+                val toOverview = v < -PINCH_THRESHOLD && !inOverview && drag == null && folderView.visibility != View.VISIBLE
+                val toDesktop = v > PINCH_THRESHOLD && inOverview && !inEdit && overviewView.floatPage < 0
+                if (toOverview || toDesktop) {
+                    pinchConsumed = true
+                    // the views lose this gesture
+                    val cancel = android.view.MotionEvent.obtain(e).apply { action = android.view.MotionEvent.ACTION_CANCEL }
+                    super.dispatchTouchEvent(cancel)
+                    cancel.recycle()
+                    if (toOverview) enterOverview() else exitOverview(modelPage(workspace.currentPage))
+                    return true
+                }
+            }
+        }
+        if (pinchConsumed) return true
+        return dispatchDrag(e)
+    }
+
+    /** Sum of the fingers' outward moves (minus the centre's move) between consecutive samples, px. */
+    private fun pinchAmount(): Float {
+        var sum = 0f
+        var prev: Sample? = null
+        for (s in pinchSamples) {
+            val p = prev
+            prev = s
+            if (p == null) continue
+            val common = p.ids.filter { id -> id in s.ids }
+            if (common.size < 2) continue
+            fun at(x: Sample, id: Int) = x.ids.indexOf(id)
+            val pcx = common.map { p.xs[at(p, it)] }.average().toFloat()
+            val pcy = common.map { p.ys[at(p, it)] }.average().toFloat()
+            val scx = common.map { s.xs[at(s, it)] }.average().toFloat()
+            val scy = common.map { s.ys[at(s, it)] }.average().toFloat()
+            for (id in common) {
+                val rx = p.xs[at(p, id)] - pcx
+                val ry = p.ys[at(p, id)] - pcy
+                val len = kotlin.math.hypot(rx, ry).takeIf { it > 0f } ?: continue
+                val mx = (s.xs[at(s, id)] - scx) - rx
+                val my = (s.ys[at(s, id)] - scy) - ry
+                sum += (mx * rx + my * ry) / len
+            }
+        }
+        return sum
+    }
+
     private var dockDownX = 0f
     private var dockDownY = 0f
     private var dockLongPressed = false
@@ -610,7 +698,8 @@ class Launcher : Activity() {
         window.insetsController?.show(WindowInsets.Type.statusBars())
     }
 
-    override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
+    /** Touches while an item or a selection is dragged go to the drag (A11 DragLayer), the rest to the views. */
+    private fun dispatchDrag(ev: android.view.MotionEvent): Boolean {
         if (drag == null) return super.dispatchTouchEvent(ev)
         if (selectionDrag) {
             val d = drag!!
@@ -1056,6 +1145,11 @@ class Launcher : Activity() {
         const val DOTS_BELOW_DOCK_TOP = 33f
         /** Lift animation, ms. TODO(verify) A11 frames. */
         const val LIFT_MS = 200L
+        /** A11 Dock fling threshold, design px/s. */
+        const val DOCK_FLING = 600f
+        /** A11 pinch_scale_threshold (design px) over the last 800 ms. */
+        const val PINCH_THRESHOLD = 200f
+        const val PINCH_WINDOW_MS = 800L
         /** A11 FloatPageNode open/close, ms. */
         const val FLOAT_MS = 500L
         /** Side strip that turns the page while dragging, design px, and the hold time. */
