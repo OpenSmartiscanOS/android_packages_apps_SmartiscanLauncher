@@ -67,8 +67,9 @@ class CellPainter(private val ctx: Context, private val skin: LauncherSkin, val 
             icons.rawIcon(item.component, item.user)
         }
         is Item.Folder -> folderIcon(item, spec, scale, transparent)
-        // pinned shortcuts: stage 10
-        else -> null
+        is Item.Shortcut -> icons.icon("shortcut:" + item.packageName + "/" + item.shortcutId + "#" + item.user.hashCode(), spec, scale, transparent) {
+            icons.rawShortcutIcon(item.packageName, item.shortcutId, item.user)
+        }
     }
 
     /**

@@ -24,10 +24,16 @@ object LauncherSettings {
     fun overview(cr: ContentResolver, grid: GridMode): Overview =
         Overview.of(Settings.Secure.getInt(cr, OVERVIEW, 0))?.takeIf { it.grid == grid } ?: Overview.defaultFor(grid)
 
+    /** A11 dock_app_count per grid. */
+    fun dockSlots(grid: GridMode) = if (grid.cells >= 16) 4 else 3
+
     fun transparent(cr: ContentResolver): Boolean = Settings.Secure.getInt(cr, TRANSPARENT, 0) == 1
 
     /** A11 Settings.Global unlock animation switch (UnlockAnimationXML after the keyguard); 1 = on. */
     const val UNLOCK_ANIM = "smartiscan_launcher_unlock_anim"
+
+    /** A11 PinShortcutUtil: only whitelisted apps may pin shortcuts (1, default); 0 = every app (AOSP). */
+    const val PIN_WHITELIST = "smartiscan_launcher_pin_whitelist"
 
     fun unlockAnim(cr: ContentResolver): Boolean = Settings.Secure.getInt(cr, UNLOCK_ANIM, 1) == 1
 }

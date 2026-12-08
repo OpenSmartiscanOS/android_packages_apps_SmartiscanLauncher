@@ -227,6 +227,19 @@ class WorkspaceModel(private val context: Context) {
         return null
     }
 
+    /**
+     * A pinned shortcut accepted by the launcher (A11 PinShortcutUtil): at the end of the open pages,
+     * not twice.
+     */
+    fun addShortcut(packageName: String, shortcutId: String, title: String, user: UserHandle) = worker.post {
+        var exists = false
+        forEachItem { it, _ -> if (it is Item.Shortcut && it.packageName == packageName && it.shortcutId == shortcutId && it.user == user) exists = true }
+        if (exists) return@post
+        append(Item.Shortcut(nextId++, Container.DESKTOP, 0, 0, title, packageName, shortcutId, user))
+        saveAll()
+        publish()
+    }
+
     /** Renames folder [id] (A11 命名文件夹标题). */
     fun setFolderTitle(id: Long, title: String) = worker.post {
         folderOf(id)?.title = title.take(30)
@@ -589,6 +602,27 @@ class WorkspaceModel(private val context: Context) {
 
         override fun onPackagesUnavailable(packageNames: Array<out String>, user: UserHandle, replacing: Boolean) {
             if (!replacing) changed()
+        }
+
+        /** Shortcuts no longer pinned (the app removed or disabled them) leave the desktop. */
+        override fun onShortcutsChanged(packageName: String, shortcuts: MutableList<android.content.pm.ShortcutInfo>, user: UserHandle) {
+            val pinned = try {
+                launcherApps.getShortcuts(LauncherApps.ShortcutQuery().setPackage(packageName)
+                    .setQueryFlags(LauncherApps.ShortcutQuery.FLAG_MATCH_PINNED), user)
+                    ?.filter { it.isEnabled }?.map { it.id }?.toSet()
+            } catch (e: Exception) {
+                null
+            } ?: return
+            var removed = false
+            forEachItem { item, remove ->
+                if (item is Item.Shortcut && item.packageName == packageName && item.user == user && item.shortcutId !in pinned) {
+                    remove(); removed = true
+                }
+            }
+            if (!removed) return
+            dropEmptyFolders()
+            saveAll()
+            publish()
         }
 
         private fun changed() {

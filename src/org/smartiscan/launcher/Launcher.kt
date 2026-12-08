@@ -659,7 +659,7 @@ class Launcher : Activity() {
         packageManager.packageInstaller.uninstall(pkg, pi.intentSender)
     }
 
-    private fun dockSlots(grid: GridMode) = if (grid.cells >= 16) 4 else 3
+    private fun dockSlots(grid: GridMode) = LauncherSettings.dockSlots(grid)
 
     private fun onThemeChanged() {
         painter.icons.clear()
@@ -1007,14 +1007,20 @@ class Launcher : Activity() {
             openFolder(item)
             return
         }
-        if (item !is Item.App) return
         val r = Rect()
         from.getGlobalVisibleRect(r)
         val la = getSystemService(LauncherApps::class.java)
         try {
-            la.startMainActivity(item.component, item.user, r, null)
+            when (item) {
+                is Item.App -> la.startMainActivity(item.component, item.user, r, null)
+                is Item.Shortcut -> la.startShortcut(item.packageName, item.shortcutId, r, null, item.user)
+                else -> return
+            }
+            homeOnTop = false
         } catch (e: Exception) {
-            android.util.Log.w("SmtLauncher", "cannot start ${item.component}", e)
+            // a disabled or removed shortcut, a missing activity
+            android.util.Log.w("SmtLauncher", "cannot start $item", e)
+            if (item is Item.Shortcut) android.widget.Toast.makeText(this, R.string.shortcut_unavailable, android.widget.Toast.LENGTH_SHORT).show()
         }
     }
 

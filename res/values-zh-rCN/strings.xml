@@ -26,4 +26,9 @@
     <string name="lock_page_need_screen_lock">加密板块使用锁屏密码，请先设置锁屏密码。之后用指纹或锁屏密码打开加密板块。</string>
     <string name="lock_page_settings">去设置</string>
     <string name="lock_page_verify">解锁加密板块</string>
+    <!-- A11 activity_not_found -->
+    <string name="shortcut_unavailable">应用程序没有安装</string>
+    <!-- A11 PinShortcutUtil: uninstall_app_dialog_title / pin_shortcut_message -->
+    <string name="pin_shortcut_title">提示</string>
+    <string name="pin_shortcut_message">是否允许“%1$s”发送快捷方式“%2$s”至桌面？</string>
 </resources>

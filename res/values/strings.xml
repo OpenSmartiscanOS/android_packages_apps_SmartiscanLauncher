@@ -26,4 +26,9 @@
     <string name="lock_page_need_screen_lock">To lock pages, set a screen lock first. Locked pages open with your fingerprint or screen lock.</string>
     <string name="lock_page_settings">Go to settings</string>
     <string name="lock_page_verify">Unlock locked page</string>
+    <!-- A11 activity_not_found -->
+    <string name="shortcut_unavailable">App Not Installed</string>
+    <!-- A11 PinShortcutUtil: uninstall_app_dialog_title / pin_shortcut_message -->
+    <string name="pin_shortcut_title">Notice</string>
+    <string name="pin_shortcut_message">Do you want to allow %1$s to pin %2$s to the Launcher?</string>
 </resources>

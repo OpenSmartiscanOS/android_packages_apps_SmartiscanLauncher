@@ -21,6 +21,21 @@
 
         <!-- priority: picked as the default home on first boot over Trebuchet, which stays installed
              for gesture navigation and recents until P1.2 -->
+        <!-- A11 PinShortcutActivity: the system asks the default home to accept a pinned shortcut.
+             Exported like Launcher3 AddItemActivity; only the system can give a valid PinItemRequest.
+             Own task: in the home task it would open behind the requesting app. -->
+        <activity
+            android:name=".PinShortcutActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:autoRemoveFromRecents="true"
+            android:taskAffinity=""
+            android:noHistory="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.content.pm.action.CONFIRM_PIN_SHORTCUT" />
+            </intent-filter>
+        </activity>
         <activity
             android:name=".Launcher"
             android:exported="true"

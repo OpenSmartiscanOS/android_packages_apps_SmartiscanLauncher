@@ -34,6 +34,17 @@ class IconFactory(private val ctx: Context, private val skin: LauncherSkin) {
         return ctx.packageManager.getUserBadgedIcon(info.getIcon(0), user)
     }
 
+    /** Icon of a pinned shortcut (the app draws it; A11 gives it the app icon shadow too). */
+    fun rawShortcutIcon(packageName: String, shortcutId: String, user: UserHandle): Drawable? = try {
+        val info = launcherApps.getShortcuts(android.content.pm.LauncherApps.ShortcutQuery().setPackage(packageName)
+            .setShortcutIds(listOf(shortcutId)).setQueryFlags(android.content.pm.LauncherApps.ShortcutQuery.FLAG_MATCH_PINNED), user)
+            ?.firstOrNull()
+        info?.let { launcherApps.getShortcutIconDrawable(it, ctx.resources.displayMetrics.densityDpi) }
+    } catch (e: Exception) {
+        // no shortcut host permission (not the default home) or the app is gone
+        null
+    }
+
     fun icon(key: String, spec: LayoutSpec, scale: Float, transparent: Boolean, source: () -> Drawable?): Bitmap? {
         val ck = "$key|${spec.i("icon_size_origin")}|${spec.i("icon_size_with_shadow")}|$scale|$transparent"
         cache.get(ck)?.let { return it }
