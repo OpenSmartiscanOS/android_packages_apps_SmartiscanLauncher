@@ -29,6 +29,13 @@ class LauncherSkin(private val ctx: Context) {
         return framesCache.getOrPut("$name|${grid.cells}") { tm.getFrames("launcher.$name", grid.cells) }
     }
 
+    /** Frames of a frame key that is not per grid (launcher.calendar_day). */
+    fun frames0(name: String): List<Drawable> {
+        val gen = tm.current?.generation ?: 0
+        if (gen != framesGeneration) { framesCache.clear(); framesGeneration = gen }
+        return framesCache.getOrPut("$name|0") { tm.getFrames("launcher.$name") }
+    }
+
     fun tex(name: String): Drawable? = tm.getDrawable("launcher.tex.$name")
 
     /** A launcher resource outside the textures (launcher.<name>). */

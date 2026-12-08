@@ -60,6 +60,7 @@ class DockView(context: Context, private val painter: CellPainter, private val s
 
     override fun onDraw(canvas: Canvas) {
         val s = spec ?: return
+        if (painter.calendar.flipping(android.os.SystemClock.uptimeMillis())) postInvalidateOnAnimation()
         if (!transparent) painter.drawTexture(canvas, skin.grid("dock_back", grid), 0f, 0f, width.toFloat(), height.toFloat())
         val list = shown
         val n = list.size

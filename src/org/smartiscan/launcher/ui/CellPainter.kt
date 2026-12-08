@@ -19,6 +19,9 @@ class CellPainter(private val ctx: Context, private val skin: LauncherSkin, val 
     private val folderText = TextPaint(Paint.ANTI_ALIAS_FLAG)
     private val bitmapPaint = Paint(Paint.FILTER_BITMAP_FLAG)
 
+    /** The A11 live calendar icon of the calendar app. */
+    val calendar = CalendarIcon(ctx, skin)
+
     /** Per spec and theme: call after a theme or layout change. */
     fun configure(spec: LayoutSpec, scale: Float) {
         text.textSize = spec.f("text_font_size") * scale
@@ -53,7 +56,20 @@ class CellPainter(private val ctx: Context, private val skin: LauncherSkin, val 
         val cy = t + h / 2f
         val offset = spec.f(if (showName) "icon_offset_y" else "icon_offset_y_without_app_name") * scale
         val bmp = iconOf(item, spec, scale, transparent)
-        if (bmp != null) c.drawBitmap(bmp, cx - bmp.width / 2f, cy - offset - bmp.height / 2f, bitmapPaint)
+        if (bmp != null) {
+            val bl = cx - bmp.width / 2f
+            val bt = cy - offset - bmp.height / 2f
+            c.drawBitmap(bmp, bl, bt, bitmapPaint)
+            if (item is Item.App && item.component.packageName == calendar.packageName) {
+                val now = android.os.SystemClock.uptimeMillis()
+                if (calendar.flipping(now)) {
+                    // the icon square inside the shadowed bitmap (IconFactory.withShadow)
+                    val icon = spec.f("icon_size_origin") * scale
+                    val left = (bmp.width - icon) / 2f
+                    calendar.drawFlip(c, spec, bl + left, bt + left / 2f, icon, now)
+                }
+            }
+        }
         if (!showName) return
         val maxW = spec.cellWidth * MAX_NAME_MODULUS * scale
         val label = TextUtils.ellipsize(item.title, text, maxW, TextUtils.TruncateAt.END).toString()
@@ -63,7 +79,11 @@ class CellPainter(private val ctx: Context, private val skin: LauncherSkin, val 
     }
 
     private fun iconOf(item: Item, spec: LayoutSpec, scale: Float, transparent: Boolean) = when (item) {
-        is Item.App -> icons.icon(item.component.flattenToString() + "#" + item.user.hashCode(), spec, scale, transparent) {
+        is Item.App -> if (item.component.packageName == calendar.packageName && calendar.available()) {
+            icons.icon("calendar:" + calendar.day + "#" + item.user.hashCode(), spec, scale, transparent) {
+                calendar.compose(spec) ?: icons.rawIcon(item.component, item.user)
+            }
+        } else icons.icon(item.component.flattenToString() + "#" + item.user.hashCode(), spec, scale, transparent) {
             icons.rawIcon(item.component, item.user)
         }
         is Item.Folder -> folderIcon(item, spec, scale, transparent)

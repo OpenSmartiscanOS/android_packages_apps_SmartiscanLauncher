@@ -71,7 +71,7 @@ class PageView(context: Context, private val painter: CellPainter, private val s
             cells.getOrNull(i)?.let { painter.drawItem(canvas, it, l, t, w, h, s, scale, transparent) }
             if (fx != null) { canvas.restore(); canvas.restore() }
         }
-        if (fx != null && !fx.done(now)) postInvalidateOnAnimation()
+        if ((fx != null && !fx.done(now)) || painter.calendar.flipping(now)) postInvalidateOnAnimation()
     }
 
     /** A11 CellOnPage inner shadow: from each edge next to a higher brick, fading inwards. */

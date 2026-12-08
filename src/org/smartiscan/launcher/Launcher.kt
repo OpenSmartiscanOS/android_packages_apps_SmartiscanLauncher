@@ -232,6 +232,11 @@ class Launcher : Activity() {
         // protected broadcast, only the system sends it
         registerReceiver(screenOff, android.content.IntentFilter(android.content.Intent.ACTION_SCREEN_OFF), RECEIVER_EXPORTED)
         registerReceiver(userPresent, android.content.IntentFilter(android.content.Intent.ACTION_USER_PRESENT), RECEIVER_EXPORTED)
+        registerReceiver(dateChanged, android.content.IntentFilter().apply {
+            addAction(android.content.Intent.ACTION_DATE_CHANGED)
+            addAction(android.content.Intent.ACTION_TIME_CHANGED)
+            addAction(android.content.Intent.ACTION_TIMEZONE_CHANGED)
+        }, RECEIVER_EXPORTED)
         val grid = LauncherSettings.grid(contentResolver)
         app.model.addListener(listener)
         app.model.start(grid, dockSlots(grid))
@@ -240,6 +245,8 @@ class Launcher : Activity() {
     override fun onResume() {
         super.onResume()
         homeOnTop = true
+        // A11 CalendarView.f: a date change while away shows without the flip
+        onDateChanged(false)
         val grid = LauncherSettings.grid(contentResolver)
         val tr = LauncherSettings.transparent(contentResolver)
         if (tr != transparent) {
@@ -275,6 +282,7 @@ class Launcher : Activity() {
         unregisterReceiver(wallpaperReceiver)
         unregisterReceiver(screenOff)
         unregisterReceiver(userPresent)
+        unregisterReceiver(dateChanged)
         unlockAnimator?.cancel()
         super.onDestroy()
     }
@@ -747,6 +755,23 @@ class Launcher : Activity() {
             pagesVerified = false
             armUnlock()
         }
+    }
+
+    // ------------------------------------------------------------------ live calendar icon (A11 CalendarView)
+
+    private val dateChanged = object : android.content.BroadcastReceiver() {
+        override fun onReceive(c: android.content.Context, i: android.content.Intent) =
+            onDateChanged(homeOnTop && hasWindowFocus() && !inOverview && folderView.visibility != View.VISIBLE)
+    }
+
+    /** A11 CalendarView.k/l: the page flips when the date changes while the desktop shows. */
+    private fun onDateChanged(animate: Boolean) {
+        if (!painter.calendar.update(animate, android.os.SystemClock.uptimeMillis())) return
+        android.util.Log.d(TAG, "calendar day ${painter.calendar.day}, flip $animate")
+        workspace.pages.forEach { it.invalidate() }
+        dock.invalidate()
+        overviewView.invalidate()
+        folderView.invalidate()
     }
 
     // ------------------------------------------------------------------ unlock animation (A11 UnlockAnimationXML)
