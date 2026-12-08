@@ -22,7 +22,8 @@ import kotlin.math.roundToInt
  * calendar_right_distance (0.6 s from 0.12 s, Cubic.INOUT), down by calendar_down_distance (0.72 s,
  * Cubic.INOUT), turns by calendar_rotation_angenle (0.6 s from 0.12 s) and fades out (0.36 s from 0.36 s,
  * Cubic.OUT). Forward: the old day flies off the new one; back in time: the new day flies in, reversed.
- * TODO(verify): the turning direction and the gaussian variant (A11 fades the parts in first there).
+ * Checked against A11 emulator-5582 at midnight (the sheet turns counter-clockwise going down-right).
+ * TODO(verify): the gaussian variant (A11 fades the parts in first there).
  */
 class CalendarIcon(private val ctx: Context, private val skin: LauncherSkin) {
     /** Package of the calendar app (A11: its CalendarSmartisan), or null. */
