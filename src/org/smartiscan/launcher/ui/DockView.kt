@@ -28,10 +28,19 @@ class DockView(context: Context, private val painter: CellPainter, private val s
         set(v) { field = v; invalidate() }
     var hidden: Item? = null
         set(v) { field = v; invalidate() }
+    /** The desktop spec, for the icons of the overview dock (drawn at the overview / page cell ratio). */
+    var pageSpec: LayoutSpec? = null
+    /** Page overview: the settings gear takes the first slot, names hidden (A11 板块视图 dock). */
+    var gear = false
+        set(v) { field = v; invalidate() }
     private val shown: List<Item> get() = items.filterNotNull()
+    private val lead: Int get() = if (gear) 1 else 0
 
-    private fun slotWidth(n: Int): Float = if (dragMode) (spec?.cellWidth ?: 270f) * scale else width.toFloat() / n
-    private fun slotLeft(i: Int, n: Int): Float = if (dragMode) width - (n - i) * slotWidth(n) else i * slotWidth(n)
+    private fun slotWidth(n: Int): Float = if (dragMode) (spec?.cellWidth ?: 270f) * scale else width.toFloat() / (n + lead)
+    private fun slotLeft(i: Int, n: Int): Float = if (dragMode) width - (n - i) * slotWidth(n) else (i + lead) * slotWidth(n)
+
+    /** True if x is on the gear. */
+    fun onGear(x: Float): Boolean = gear && x < slotWidth(shown.size)
 
     /** Slot under x for a drop: 0..n. */
     fun dropSlot(x: Float): Int {
@@ -53,11 +62,33 @@ class DockView(context: Context, private val painter: CellPainter, private val s
         val s = spec ?: return
         if (!transparent) painter.drawTexture(canvas, skin.grid("dock_back", grid), 0f, 0f, width.toFloat(), height.toFloat())
         val list = shown
-        val n = list.size.takeIf { it > 0 } ?: return
+        val n = list.size
+        if (gear) {
+            val g = s.f("setting_button") * scale
+            val cx = slotWidth(n) / 2
+            val cy = height / 2f
+            painter.drawTexture(canvas, skin.tex("edit_btn_bg"), cx - g / 2, cy - g / 2, cx + g / 2, cy + g / 2)
+            painter.drawTexture(canvas, skin.tex("edit_btn_gear"), cx - g / 2, cy - g / 2, cx + g / 2, cy + g / 2)
+        }
+        if (n == 0) return
         val w = slotWidth(n)
         val dy = -s.f(if (dragMode) "dock_cells_offset_y_without_app_name" else "dock_cells_offset_y") * scale
+        val ps = pageSpec
         list.forEachIndexed { i, item ->
-            if (item !== hidden) painter.drawItem(canvas, item, slotLeft(i, n), dy, w, height.toFloat(), s, scale, transparent, showName = !dragMode)
+            if (item === hidden) return@forEachIndexed
+            if (gear && ps != null) {
+                // TODO(verify): A11 overview dock icon size and position
+                val k = s.cellWidth / ps.cellWidth
+                canvas.save()
+                canvas.translate(slotLeft(i, n) + w / 2, height / 2f)
+                canvas.scale(k, k)
+                val pw = ps.cellWidth * scale
+                val ph = ps.cellHeight * scale
+                painter.drawItem(canvas, item, -pw / 2, -ph / 2, pw, ph, ps, scale, transparent, showName = false)
+                canvas.restore()
+            } else {
+                painter.drawItem(canvas, item, slotLeft(i, n), dy, w, height.toFloat(), s, scale, transparent, showName = !dragMode)
+            }
         }
     }
 }

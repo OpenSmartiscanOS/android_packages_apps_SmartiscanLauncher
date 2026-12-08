@@ -5,4 +5,7 @@
     <string name="uninstall_confirm">Delete</string>
     <string name="cancel">Cancel</string>
     <string name="uninstall_system_app">System apps cannot be deleted</string>
+    <string name="page_title_dialog">Enter title</string>
+    <string name="page_title_hint">No more than 30 characters</string>
+    <string name="ok">OK</string>
 </resources>

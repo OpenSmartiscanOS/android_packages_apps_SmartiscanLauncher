@@ -5,4 +5,7 @@
     <string name="uninstall_confirm">删除</string>
     <string name="cancel">取消</string>
     <string name="uninstall_system_app">系统应用不能删除</string>
+    <string name="page_title_dialog">命名板块标题</string>
+    <string name="page_title_hint">最多输入 30 个字</string>
+    <string name="ok">确定</string>
 </resources>

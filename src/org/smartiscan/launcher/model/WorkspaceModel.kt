@@ -117,6 +117,17 @@ class WorkspaceModel(private val context: Context) {
             list.add(to.cell.coerceAtMost(list.size), item)
             dock = arrayOfNulls(dockSlots)
             list.forEachIndexed { i, it -> dock[i] = it.also { x -> x.container = Container.DOCK; x.cell = i } }
+        } else if (target == null && to.container == Container.DESKTOP) {
+            // onto an empty cell: to the end of that page (A11 pages have no holes)
+            set(from, null)
+            if (from.container == Container.DESKTOP) compactPages()
+            val page = cells.getOrNull(to.page) ?: run { while (to.page >= cells.size) addPage(); cells[to.page] }
+            val free = page.indexOfFirst { it == null }
+            if (free < 0) {
+                set(from, item)
+                return@post
+            }
+            set(Loc(Container.DESKTOP, to.page, free), item)
         } else {
             set(from, target)
             set(to, item)
@@ -129,6 +140,13 @@ class WorkspaceModel(private val context: Context) {
     /** Adds an empty page at the end (dragging past the last page). */
     fun addEmptyPage() = worker.post {
         addPage()
+        saveAll()
+        publish()
+    }
+
+    /** Sets the title of page [page] (A11 板块标题, at most 30 characters). */
+    fun setPageTitle(page: Int, title: String) = worker.post {
+        pages.getOrNull(page)?.title = title.take(30)
         saveAll()
         publish()
     }
@@ -414,7 +432,16 @@ class WorkspaceModel(private val context: Context) {
         }
     }
 
+    /** A11 pages have no holes: items keep their order and close up from the first cell. */
+    private fun compactPages() {
+        for ((p, page) in cells.withIndex()) {
+            val list = page.filterNotNull()
+            for (i in page.indices) page[i] = list.getOrNull(i)?.also { it.page = p; it.cell = i; it.container = Container.DESKTOP }
+        }
+    }
+
     private fun publish() {
+        compactPages()
         val s = Snapshot(
             grid, dockSlots, pages.map { it.copy() },
             cells.map { page -> page.map { copy(it) } }, dock.map { copy(it) },

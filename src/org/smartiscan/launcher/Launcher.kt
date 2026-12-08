@@ -18,6 +18,7 @@ import org.smartiscan.launcher.ui.DockView
 import org.smartiscan.launcher.ui.DragLayer
 import org.smartiscan.launcher.ui.IconFactory
 import org.smartiscan.launcher.ui.LauncherSkin
+import org.smartiscan.launcher.ui.OverviewView
 import org.smartiscan.launcher.ui.PageDots
 import org.smartiscan.launcher.ui.PageView
 import org.smartiscan.launcher.ui.Workspace
@@ -38,6 +39,9 @@ class Launcher : Activity() {
     private lateinit var dots: PageDots
     private lateinit var scene: FrameLayout
     private lateinit var dragLayer: DragLayer
+    private lateinit var overviewView: OverviewView
+    private var overviewSpec: LayoutSpec? = null
+    private var inOverview = false
     private var drag: DragState? = null
 
     /** An icon being dragged (A11 long press). [from] is where it came from. */
@@ -85,6 +89,12 @@ class Launcher : Activity() {
         scene.addView(workspace, FrameLayout.LayoutParams(-1, -1))
         scene.addView(dock, FrameLayout.LayoutParams(-1, 0))
         scene.addView(dots, FrameLayout.LayoutParams(-1, 0))
+        overviewView = OverviewView(this, painter, skin).apply { visibility = View.GONE }
+        scene.addView(overviewView, FrameLayout.LayoutParams(-1, -1))
+        overviewView.callbacks = object : OverviewView.Callbacks {
+            override fun onPageTap(page: Int) = exitOverview(page)
+            override fun onTitleEdit(page: Int) = editPageTitle(page)
+        }
         root.addView(scene, FrameLayout.LayoutParams(-1, -1))
         root.addView(dragLayer, FrameLayout.LayoutParams(-1, -1))
         root.setOnApplyWindowInsetsListener { _, insets ->
@@ -143,7 +153,8 @@ class Launcher : Activity() {
                     if (kotlin.math.abs(e.x - dockDownX) > 20 || kotlin.math.abs(e.y - dockDownY) > 20) v.removeCallbacks(dockLongPress)
                 android.view.MotionEvent.ACTION_UP -> {
                     v.removeCallbacks(dockLongPress)
-                    if (!dockLongPressed) snapshot?.dock?.getOrNull(dock.slotAt(e.x))?.let { launch(it, v, -1) }
+                    if (inOverview && dock.onGear(e.x)) onGearTap()
+                    else if (!dockLongPressed) snapshot?.dock?.getOrNull(dock.slotAt(e.x))?.let { launch(it, v, -1) }
                 }
                 android.view.MotionEvent.ACTION_CANCEL -> v.removeCallbacks(dockLongPress)
             }
@@ -173,6 +184,63 @@ class Launcher : Activity() {
         ThemeManager.from(this).removeListener(themeListener)
         unregisterReceiver(wallpaperReceiver)
         super.onDestroy()
+    }
+
+    // ------------------------------------------------------------------ page overview (A11 MENU key)
+
+    override fun onKeyDown(keyCode: Int, event: android.view.KeyEvent): Boolean {
+        if (keyCode == android.view.KeyEvent.KEYCODE_MENU && drag == null) {
+            if (inOverview) exitOverview(workspace.currentPage) else enterOverview()
+            return true
+        }
+        return super.onKeyDown(keyCode, event)
+    }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        // HOME while the overview is open goes back to the desktop
+        if (inOverview) exitOverview(workspace.currentPage)
+    }
+
+    private fun enterOverview() {
+        if (snapshot == null || spec == null) return
+        inOverview = true
+        overviewView.firstPage = workspace.currentPage / overviewView.perScreen * overviewView.perScreen
+        workspace.visibility = View.INVISIBLE
+        dots.visibility = View.INVISIBLE
+        overviewView.visibility = View.VISIBLE
+        dock.gear = true
+        relayout()
+    }
+
+    private fun exitOverview(page: Int) {
+        inOverview = false
+        overviewView.visibility = View.GONE
+        workspace.visibility = View.VISIBLE
+        dock.gear = false
+        workspace.setPage(page)
+        relayout()
+    }
+
+    /** The gear: edit mode (stage 7). */
+    private fun onGearTap() {
+        android.util.Log.i("SmtLauncher", "edit mode: not yet")
+    }
+
+    private fun editPageTitle(page: Int) {
+        if (page >= (snapshot?.pages?.size ?: 0)) return
+        val edit = android.widget.EditText(this).apply {
+            setText(snapshot?.pages?.getOrNull(page)?.title ?: "")
+            hint = getString(R.string.page_title_hint)
+            filters = arrayOf(android.text.InputFilter.LengthFilter(30))
+            setSingleLine()
+        }
+        org.smartiscan.ui.app.AlertDialog.Builder(this)
+            .setTitle(R.string.page_title_dialog)
+            .setView(edit)
+            .setNegativeButton(R.string.cancel, null)
+            .setPositiveButton(R.string.ok) { _, _ -> app.model.setPageTitle(page, edit.text.toString().trim()) }
+            .show()
     }
 
     private var dockDownX = 0f
@@ -323,6 +391,12 @@ class Launcher : Activity() {
         val statusH = ((if (forced > 0) forced else statusPx) / scale).roundToInt()
         val sp = LayoutSpec.create(app.tables, windowH, statusH, s.grid, transparent = transparent)
         spec = sp
+        val ov = LauncherSettings.overview(contentResolver, s.grid)
+        val osp = LayoutSpec.create(app.tables, windowH, statusH, s.grid, ov, transparent)
+        overviewSpec = osp
+        overviewView.spec = osp; overviewView.pageSpec = sp; overviewView.overview = ov
+        overviewView.scale = scale; overviewView.transparent = transparent; overviewView.grid = s.grid
+        val dockSpec = if (inOverview) osp else sp
         painter.configure(sp, scale)
         val gaussian = skin.gaussian && !transparent
         backdrop.windowHeight = h - navPx
@@ -337,15 +411,15 @@ class Launcher : Activity() {
         }
         backdrop.invalidate()
         (dock.layoutParams as FrameLayout.LayoutParams).apply {
-            height = (sp.dockHeight * scale).roundToInt()
-            topMargin = (sp.dockTop * scale).roundToInt()
+            height = (dockSpec.dockHeight * scale).roundToInt()
+            topMargin = (dockSpec.dockTop * scale).roundToInt()
         }.also { dock.layoutParams = it }
         val dotsH = (sp.f("dot_height") * scale).roundToInt() * 3
         (dots.layoutParams as FrameLayout.LayoutParams).apply {
             height = dotsH
             topMargin = ((sp.dockTop + DOTS_BELOW_DOCK_TOP) * scale).roundToInt() - dotsH / 2
         }.also { dots.layoutParams = it }
-        dock.spec = sp; dock.scale = scale; dock.transparent = transparent; dock.grid = s.grid
+        dock.spec = dockSpec; dock.pageSpec = sp; dock.scale = scale; dock.transparent = transparent; dock.grid = s.grid
         dots.spec = sp; dots.scale = scale
         dragLayer.spec = sp; dragLayer.scale = scale; dragLayer.transparent = transparent; dragLayer.grid = s.grid
         dragLayer.windowHeight = h - navPx
@@ -368,7 +442,10 @@ class Launcher : Activity() {
         dock.items = s.dock
         dock.invalidate()
         dots.count = s.cells.size
-        dots.visibility = if (transparent) View.VISIBLE else View.INVISIBLE
+        dots.visibility = if (transparent && !inOverview) View.VISIBLE else View.INVISIBLE
+        overviewView.pages = s.pages
+        overviewView.cells = s.cells
+        overviewView.invalidate()
         root.requestLayout()
     }
 
