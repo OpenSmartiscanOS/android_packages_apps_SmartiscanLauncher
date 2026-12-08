@@ -42,6 +42,10 @@ class Backdrop(context: Context, private val skin: LauncherSkin) : View(context)
         set(v) { field = v; replicaDirty = true; updateEffect() }
 
     private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
+
+    /** A11 unlock animation: colour multiplied into the background (white = none). */
+    var tint = android.graphics.Color.WHITE
+        set(v) { if (field != v) { field = v; invalidate() } }
     private var small: Bitmap? = null
     private val worker by lazy { Handler(HandlerThread("launcher-wallpaper").apply { start() }.looper) }
 
@@ -89,6 +93,16 @@ class Backdrop(context: Context, private val skin: LauncherSkin) : View(context)
             Mode.BLURRED_WALLPAPER -> small?.let {
                 val h = if (windowHeight > 0) windowHeight else height
                 canvas.drawBitmap(it, null, Rect(0, 0, width, h), paint)
+            }
+        }
+        if (tint != android.graphics.Color.WHITE) {
+            if (mode == Mode.NONE) {
+                // the system wallpaper behind the window: darken it by the mean of the tint
+                val c = tint
+                val k = (android.graphics.Color.red(c) + android.graphics.Color.green(c) + android.graphics.Color.blue(c)) / 3
+                canvas.drawColor(android.graphics.Color.argb(255 - k, 0, 0, 0))
+            } else {
+                canvas.drawColor(tint, android.graphics.PorterDuff.Mode.MULTIPLY)
             }
         }
     }

@@ -231,6 +231,7 @@ class Launcher : Activity() {
         registerReceiver(wallpaperReceiver, android.content.IntentFilter(android.content.Intent.ACTION_WALLPAPER_CHANGED), RECEIVER_EXPORTED)
         // protected broadcast, only the system sends it
         registerReceiver(screenOff, android.content.IntentFilter(android.content.Intent.ACTION_SCREEN_OFF), RECEIVER_EXPORTED)
+        registerReceiver(userPresent, android.content.IntentFilter(android.content.Intent.ACTION_USER_PRESENT), RECEIVER_EXPORTED)
         val grid = LauncherSettings.grid(contentResolver)
         app.model.addListener(listener)
         app.model.start(grid, dockSlots(grid))
@@ -238,6 +239,7 @@ class Launcher : Activity() {
 
     override fun onResume() {
         super.onResume()
+        homeOnTop = true
         val grid = LauncherSettings.grid(contentResolver)
         val tr = LauncherSettings.transparent(contentResolver)
         if (tr != transparent) {
@@ -247,11 +249,33 @@ class Launcher : Activity() {
         app.model.start(grid, dockSlots(grid))
     }
 
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        homeOnTop = false
+    }
+
+    override fun onStop() {
+        super.onStop()
+        // left while the screen is on: another app is on top (a locked screen keeps us as the home)
+        if (getSystemService(android.os.PowerManager::class.java)?.isInteractive == true &&
+            getSystemService(android.app.KeyguardManager::class.java)?.isKeyguardLocked != true) homeOnTop = false
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && unlockPending) {
+            unlockPending = false
+            playUnlock()
+        }
+    }
+
     override fun onDestroy() {
         app.model.removeListener(listener)
         ThemeManager.from(this).removeListener(themeListener)
         unregisterReceiver(wallpaperReceiver)
         unregisterReceiver(screenOff)
+        unregisterReceiver(userPresent)
+        unlockAnimator?.cancel()
         super.onDestroy()
     }
 
@@ -279,6 +303,7 @@ class Launcher : Activity() {
 
     private fun enterOverview() {
         if (snapshot == null || spec == null) return
+        endUnlock()
         inOverview = true
         overviewView.firstPage = modelPage(workspace.currentPage) / overviewView.perScreen * overviewView.perScreen
         workspace.visibility = View.INVISIBLE
@@ -718,7 +743,108 @@ class Launcher : Activity() {
     /** A11 C1086t.J: locked pages were verified since the screen was last locked (reset on screen off). */
     private var pagesVerified = false
     private val screenOff = object : android.content.BroadcastReceiver() {
-        override fun onReceive(c: android.content.Context, i: android.content.Intent) { pagesVerified = false }
+        override fun onReceive(c: android.content.Context, i: android.content.Intent) {
+            pagesVerified = false
+            armUnlock()
+        }
+    }
+
+    // ------------------------------------------------------------------ unlock animation (A11 UnlockAnimationXML)
+
+    /** We are the app on top (A11 isHome when the keyguard comes). */
+    private var homeOnTop = false
+    private var unlockPlayer: org.smartiscan.launcher.ui.UnlockPlayer? = null
+    private var unlockPending = false
+    private var unlockAnimator: android.animation.ValueAnimator? = null
+
+    private val userPresent = object : android.content.BroadcastReceiver() {
+        override fun onReceive(c: android.content.Context, i: android.content.Intent) {
+            if (unlockPlayer == null) return
+            // A11 USER_PRESENT / keyguard_to_dismiss: play if the desktop shows, else drop the prepared state
+            when {
+                !homeOnTop -> endUnlock()
+                hasWindowFocus() -> playUnlock()
+                else -> unlockPending = true
+            }
+        }
+    }
+
+    /** A theme array, the _light one first on gaussian themes (A11 initGaussianTheme). */
+    private fun unlockArray(name: String): IntArray {
+        if (skin.gaussian) skin.ints("${name}_light", IntArray(0)).takeIf { it.isNotEmpty() }?.let { return it }
+        return skin.ints(name, IntArray(0))
+    }
+
+    /**
+     * A11 C1120a.a(boolean), on the keyguard coming over the desktop: the current page, the dock and the
+     * background go to their first state (sunk and dark), to rise when the keyguard goes.
+     */
+    private fun armUnlock() {
+        if (!LauncherSettings.unlockAnim(contentResolver) || !homeOnTop) return
+        if (inOverview || folderView.visibility == View.VISIBLE || drag != null || unlockAnimator != null) return
+        val s = snapshot ?: return
+        val sp = spec ?: return
+        val g = app.unlock.grid(s.grid.cells) ?: return
+        val n = s.grid.cells
+        val p = org.smartiscan.launcher.ui.UnlockPlayer(g, sp.cols, n, sp.cellWidth,
+            unlockArray("cell_init_color_for_unlock_animation$n"), unlockArray("dock_init_color_for_unlock_animation$n"),
+            unlockArray("background_init_color_for_unlock_animation"), unlockArray("shadow_init_color_for_unlock_animation"))
+        unlockPlayer = p
+        val page = workspace.pages.getOrNull(workspace.currentPage) ?: return
+        // A11 camera: the bricks move in depth towards the centre of the window
+        val cx = root.width / 2f
+        val cy = (root.height - navPx) / 2f
+        val rl = IntArray(2).also { root.getLocationInWindow(it) }
+        val pl = IntArray(2).also { page.getLocationInWindow(it) }
+        page.unlockPivotX = cx - (pl[0] - rl[0])
+        page.unlockPivotY = cy - (pl[1] - rl[1])
+        page.unlock = p
+        val dl = IntArray(2).also { dock.getLocationInWindow(it) }
+        dock.pivotX = cx - (dl[0] - rl[0])
+        dock.pivotY = cy - (dl[1] - rl[1])
+        dock.setLayerType(View.LAYER_TYPE_HARDWARE, android.graphics.Paint())
+        dots.visibility = View.INVISIBLE
+        applyUnlockFrame(0f, false)
+    }
+
+    private fun applyUnlockFrame(f: Float, ended: Boolean) {
+        val p = unlockPlayer ?: return
+        val k = p.dockScale(f)
+        dock.scaleX = k
+        dock.scaleY = k
+        dock.setLayerPaint(android.graphics.Paint().apply {
+            colorFilter = android.graphics.LightingColorFilter(p.dockColor(f), 0)
+        })
+        backdrop.tint = p.backgroundColor(f, ended)
+    }
+
+    private fun playUnlock() {
+        val p = unlockPlayer ?: return
+        if (unlockAnimator != null) return
+        p.begin(android.os.SystemClock.uptimeMillis())
+        workspace.pages.getOrNull(workspace.currentPage)?.invalidate()
+        unlockAnimator = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = p.durationMs
+            interpolator = null
+            addUpdateListener { applyUnlockFrame(p.frame(android.os.SystemClock.uptimeMillis()), false) }
+            addListener(object : android.animation.AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: android.animation.Animator) = endUnlock()
+            })
+            start()
+        }
+    }
+
+    /** A11 UnlockAnimationXML.b.f: every node back to normal. */
+    private fun endUnlock() {
+        unlockPending = false
+        unlockAnimator?.let { unlockAnimator = null; it.removeAllListeners(); it.cancel() }
+        unlockPlayer = null
+        workspace.pages.forEach { it.unlock = null }
+        dock.scaleX = 1f
+        dock.scaleY = 1f
+        dock.setLayerType(View.LAYER_TYPE_NONE, null)
+        backdrop.tint = android.graphics.Color.WHITE
+        dots.visibility = if (transparent && !inOverview) View.VISIBLE else View.INVISIBLE
     }
 
     private fun pageEmpty(page: Int) = snapshot?.cells?.getOrNull(page)?.all { it == null } != false

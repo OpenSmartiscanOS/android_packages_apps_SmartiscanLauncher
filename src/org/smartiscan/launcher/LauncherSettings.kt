@@ -25,4 +25,9 @@ object LauncherSettings {
         Overview.of(Settings.Secure.getInt(cr, OVERVIEW, 0))?.takeIf { it.grid == grid } ?: Overview.defaultFor(grid)
 
     fun transparent(cr: ContentResolver): Boolean = Settings.Secure.getInt(cr, TRANSPARENT, 0) == 1
+
+    /** A11 Settings.Global unlock animation switch (UnlockAnimationXML after the keyguard); 1 = on. */
+    const val UNLOCK_ANIM = "smartiscan_launcher_unlock_anim"
+
+    fun unlockAnim(cr: ContentResolver): Boolean = Settings.Secure.getInt(cr, UNLOCK_ANIM, 1) == 1
 }
