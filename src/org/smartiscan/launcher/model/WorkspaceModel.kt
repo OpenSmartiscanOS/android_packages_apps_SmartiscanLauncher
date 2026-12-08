@@ -97,6 +97,71 @@ class WorkspaceModel(private val context: Context) {
         publish()
     }
 
+    /** A place for an item: a desktop cell or a dock slot. */
+    data class Loc(val container: Long, val page: Int, val cell: Int)
+
+    /**
+     * Moves the item at [from] to [to]. An empty target takes it; an occupied desktop cell or dock slot
+     * swaps (TODO(verify) stage 6: A11 makes a folder when dropped onto an app). Dropping into the dock
+     * inserts at the slot while there is room.
+     */
+    fun move(from: Loc, to: Loc) = worker.post {
+        if (from == to) return@post
+        val item = get(from) ?: return@post
+        val target = get(to)
+        if (to.container == Container.DOCK && from.container != Container.DOCK && target != null) {
+            // insert into the dock if a slot is free, shifting the others
+            if (dock.count { it != null } >= dockSlots) return@post
+            set(from, null)
+            val list = dock.filterNotNull().toMutableList()
+            list.add(to.cell.coerceAtMost(list.size), item)
+            dock = arrayOfNulls(dockSlots)
+            list.forEachIndexed { i, it -> dock[i] = it.also { x -> x.container = Container.DOCK; x.cell = i } }
+        } else {
+            set(from, target)
+            set(to, item)
+        }
+        if (from.container == Container.DOCK) compactDock()
+        saveAll()
+        publish()
+    }
+
+    /** Adds an empty page at the end (dragging past the last page). */
+    fun addEmptyPage() = worker.post {
+        addPage()
+        saveAll()
+        publish()
+    }
+
+    /** Drops empty pages at the end, keeping at least one. */
+    fun trimPages() = worker.post {
+        var changed = false
+        while (cells.size > 1 && cells.last().all { it == null }) {
+            cells.removeAt(cells.size - 1)
+            pages.removeAt(pages.size - 1)
+            changed = true
+        }
+        if (changed) {
+            saveAll()
+            publish()
+        }
+    }
+
+    private fun get(l: Loc): Item? = when (l.container) {
+        Container.DOCK -> dock.getOrNull(l.cell)
+        else -> cells.getOrNull(l.page)?.getOrNull(l.cell)
+    }
+
+    private fun set(l: Loc, item: Item?) {
+        if (l.container == Container.DOCK) {
+            if (l.cell in dock.indices) dock[l.cell] = item
+        } else {
+            while (l.page >= cells.size) addPage()
+            cells[l.page][l.cell] = item
+        }
+        item?.let { it.container = l.container; it.page = l.page; it.cell = l.cell }
+    }
+
     // ------------------------------------------------------------------ loading
 
     private fun load(grid: GridMode, dockSlots: Int) {

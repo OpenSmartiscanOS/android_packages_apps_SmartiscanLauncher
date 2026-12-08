@@ -11,6 +11,9 @@ class PageView(context: Context, private val painter: CellPainter, private val s
     var spec: LayoutSpec? = null
     var scale = 1f
     var transparent = false
+    /** Cell whose item is being dragged: drawn as the A11 hole (brick_shadow). */
+    var liftedCell = -1
+        set(v) { field = v; invalidate() }
     var cells: List<Item?> = emptyList()
         set(v) {
             field = v
@@ -38,6 +41,12 @@ class PageView(context: Context, private val painter: CellPainter, private val s
             val w = s.cellWidth * scale
             val h = s.cellHeight * scale
             if (!transparent) painter.drawTexture(canvas, skin.cellTexture(i, grid), l, t, l + w, t + h)
+            if (i == liftedCell) {
+                val sw = s.f("cell_normal_shadow_image_width") * scale
+                val sh = s.f("cell_normal_shadow_image_height") * scale
+                painter.drawTexture(canvas, skin.grid("brick_shadow", grid), l + w / 2 - sw / 2, t + h / 2 - sh / 2, l + w / 2 + sw / 2, t + h / 2 + sh / 2)
+                continue
+            }
             cells.getOrNull(i)?.let { painter.drawItem(canvas, it, l, t, w, h, s, scale, transparent) }
         }
     }

@@ -5,6 +5,7 @@
     <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" />
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
     <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.DELETE_PACKAGES" />
     <!-- the wallpaper bitmap, blurred behind the cells of the gaussian themes (A11) -->
     <uses-permission android:name="android.permission.READ_WALLPAPER_INTERNAL" />
 

@@ -15,6 +15,7 @@ import org.smartiscan.launcher.model.WorkspaceModel
 import org.smartiscan.launcher.ui.Backdrop
 import org.smartiscan.launcher.ui.CellPainter
 import org.smartiscan.launcher.ui.DockView
+import org.smartiscan.launcher.ui.DragLayer
 import org.smartiscan.launcher.ui.IconFactory
 import org.smartiscan.launcher.ui.LauncherSkin
 import org.smartiscan.launcher.ui.PageDots
@@ -35,6 +36,21 @@ class Launcher : Activity() {
     private lateinit var workspace: Workspace
     private lateinit var dock: DockView
     private lateinit var dots: PageDots
+    private lateinit var scene: FrameLayout
+    private lateinit var dragLayer: DragLayer
+    private var drag: DragState? = null
+
+    /** An icon being dragged (A11 long press). [from] is where it came from. */
+    private class DragState(
+        val item: Item,
+        val from: WorkspaceModel.Loc,
+        val textureIndex: Int,
+        /** finger minus the cell's top-left, px */
+        val grabX: Float,
+        val grabY: Float,
+        var edgeSince: Long = 0L,
+        var edgeDir: Int = 0,
+    )
     private var snapshot: WorkspaceModel.Snapshot? = null
     private var spec: LayoutSpec? = null
     private var transparent = false
@@ -59,14 +75,18 @@ class Launcher : Activity() {
         skin = LauncherSkin(this)
         painter = CellPainter(this, skin, IconFactory(this, skin))
         root = FrameLayout(this)
+        scene = FrameLayout(this)
         backdrop = Backdrop(this, skin)
         workspace = Workspace(this)
         dock = DockView(this, painter, skin)
         dots = PageDots(this, skin)
-        root.addView(backdrop, FrameLayout.LayoutParams(-1, -1))
-        root.addView(workspace, FrameLayout.LayoutParams(-1, -1))
-        root.addView(dock, FrameLayout.LayoutParams(-1, 0))
-        root.addView(dots, FrameLayout.LayoutParams(-1, 0))
+        dragLayer = DragLayer(this, painter, skin)
+        scene.addView(backdrop, FrameLayout.LayoutParams(-1, -1))
+        scene.addView(workspace, FrameLayout.LayoutParams(-1, -1))
+        scene.addView(dock, FrameLayout.LayoutParams(-1, 0))
+        scene.addView(dots, FrameLayout.LayoutParams(-1, 0))
+        root.addView(scene, FrameLayout.LayoutParams(-1, -1))
+        root.addView(dragLayer, FrameLayout.LayoutParams(-1, -1))
         root.setOnApplyWindowInsetsListener { _, insets ->
             statusPx = insets.getInsets(WindowInsets.Type.statusBars()).top
             // only a 3-button bar takes room (A11 IS_NAVIGATION_BAR); gesture navigation draws over us
@@ -85,11 +105,47 @@ class Launcher : Activity() {
             override fun onPageChanged(page: Int, offset: Float) {
                 dots.position = offset
             }
+
+            override fun onCellLongPress(page: Int, cell: Int, x: Float, y: Float): Boolean {
+                val item = snapshot?.cells?.getOrNull(page)?.getOrNull(cell) ?: return false
+                val sp = spec ?: return false
+                val sc = Design.scale(this@Launcher)
+                val l = sp.cellLeft(cell % sp.cols) * sc
+                val t = sp.cellTop(cell / sp.cols) * sc
+                startDrag(DragState(item, WorkspaceModel.Loc(org.smartiscan.launcher.model.Container.DESKTOP, page, cell), cell, x - l, y - t), x, y)
+                workspace.pages[page].liftedCell = cell
+                return true
+            }
+        }
+        val dockLongPress = Runnable {
+            val slot = dock.slotAt(dockDownX)
+            val item = snapshot?.dock?.getOrNull(slot) ?: return@Runnable
+            val sp = spec ?: return@Runnable
+            dockLongPressed = true
+            // grab the dock icon by the centre of a cell sized brick
+            val sc = Design.scale(this)
+            val loc = IntArray(2).also { dock.getLocationInWindow(it) }
+            val x = dockDownX
+            val y = dockDownY + loc[1]
+            startDrag(
+                DragState(item, WorkspaceModel.Loc(org.smartiscan.launcher.model.Container.DOCK, 0, slot), slot,
+                    sp.cellWidth * sc / 2, sp.cellHeight * sc / 2), x, y,
+            )
+            dock.hidden = item
         }
         dock.setOnTouchListener { v, e ->
-            if (e.actionMasked == android.view.MotionEvent.ACTION_UP) {
-                val slot = dock.slotAt(e.x)
-                snapshot?.dock?.getOrNull(slot)?.let { launch(it, v, -1) }
+            when (e.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN -> {
+                    dockDownX = e.x; dockDownY = e.y; dockLongPressed = false
+                    v.postDelayed(dockLongPress, android.view.ViewConfiguration.getLongPressTimeout().toLong())
+                }
+                android.view.MotionEvent.ACTION_MOVE ->
+                    if (kotlin.math.abs(e.x - dockDownX) > 20 || kotlin.math.abs(e.y - dockDownY) > 20) v.removeCallbacks(dockLongPress)
+                android.view.MotionEvent.ACTION_UP -> {
+                    v.removeCallbacks(dockLongPress)
+                    if (!dockLongPressed) snapshot?.dock?.getOrNull(dock.slotAt(e.x))?.let { launch(it, v, -1) }
+                }
+                android.view.MotionEvent.ACTION_CANCEL -> v.removeCallbacks(dockLongPress)
             }
             true
         }
@@ -119,6 +175,134 @@ class Launcher : Activity() {
         super.onDestroy()
     }
 
+    private var dockDownX = 0f
+    private var dockDownY = 0f
+    private var dockLongPressed = false
+
+    // ------------------------------------------------------------------ drag (A11 long press)
+
+    /** Status bar height used by the layout, px: the desktop moves up by it while dragging (A11). */
+    private fun liftShift(): Float = (spec?.statusBar ?: 0) * Design.scale(this)
+
+    private fun startDrag(d: DragState, x: Float, y: Float) {
+        drag = d
+        performHapticFeedbackCompat()
+        val shift = liftShift()
+        // A11 hides the status bar while an icon is lifted (not the navigation bar: that would bring up
+        // the system's full screen hint)
+        window.insetsController?.hide(WindowInsets.Type.statusBars())
+        scene.animate().translationY(-shift).setDuration(LIFT_MS).start()
+        dock.dragMode = true
+        dragLayer.item = d.item
+        dragLayer.textureIndex = d.textureIndex
+        dragLayer.showTrash = true
+        moveDrag(x, y)
+    }
+
+    private fun performHapticFeedbackCompat() {
+        root.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+    }
+
+    private fun moveDrag(x: Float, y: Float) {
+        val d = drag ?: return
+        dragLayer.cellX = x - d.grabX
+        dragLayer.cellY = y - d.grabY
+        dragLayer.overTrash = dragLayer.inTrash(x, y)
+        // hold at a side edge to change page (TODO(verify) A11 delay and edge width)
+        val edge = EDGE * Design.scale(this)
+        val dir = when {
+            x < edge -> -1
+            x > root.width - edge -> 1
+            else -> 0
+        }
+        val now = android.os.SystemClock.uptimeMillis()
+        if (dir != d.edgeDir) {
+            d.edgeDir = dir
+            d.edgeSince = now
+        } else if (dir != 0 && now - d.edgeSince > EDGE_HOLD_MS) {
+            val target = workspace.currentPage + dir
+            if (target >= workspace.childCount && workspace.pages.lastOrNull()?.cells?.any { it != null } == true) app.model.addEmptyPage()
+            workspace.snapTo(target)
+            d.edgeSince = now
+        }
+        dragLayer.invalidate()
+    }
+
+    private fun endDrag(x: Float, y: Float, cancel: Boolean) {
+        val d = drag ?: return
+        drag = null
+        val shift = liftShift()
+        if (!cancel) {
+            val sp = spec
+            val sc = Design.scale(this)
+            when {
+                dragLayer.inTrash(x, y) -> confirmUninstall(d.item)
+                sp != null && y + shift >= sp.dockTop * sc -> {
+                    app.model.move(d.from, WorkspaceModel.Loc(org.smartiscan.launcher.model.Container.DOCK, 0, dock.dropSlot(x)))
+                }
+                else -> {
+                    val page = workspace.currentPage
+                    val cx = dragLayer.cellX + (sp?.cellWidth ?: 0f) * sc / 2
+                    val cy = dragLayer.cellY + (sp?.cellHeight ?: 0f) * sc / 2 + shift
+                    val cell = workspace.pages.getOrNull(page)?.cellAt(cx, cy) ?: -1
+                    if (cell >= 0) app.model.move(d.from, WorkspaceModel.Loc(org.smartiscan.launcher.model.Container.DESKTOP, page, cell))
+                }
+            }
+        }
+        app.model.trimPages()
+        workspace.pages.forEach { it.liftedCell = -1 }
+        dock.hidden = null
+        dock.dragMode = false
+        dragLayer.item = null
+        dragLayer.showTrash = false
+        dragLayer.overTrash = false
+        dragLayer.invalidate()
+        scene.animate().translationY(0f).setDuration(LIFT_MS).start()
+        window.insetsController?.show(WindowInsets.Type.statusBars())
+    }
+
+    override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
+        if (drag == null) return super.dispatchTouchEvent(ev)
+        when (ev.actionMasked) {
+            android.view.MotionEvent.ACTION_MOVE -> moveDrag(ev.x, ev.y)
+            android.view.MotionEvent.ACTION_UP -> endDrag(ev.x, ev.y, false)
+            android.view.MotionEvent.ACTION_CANCEL -> endDrag(ev.x, ev.y, true)
+        }
+        // let the views see the end of the gesture
+        if (ev.actionMasked == android.view.MotionEvent.ACTION_UP || ev.actionMasked == android.view.MotionEvent.ACTION_CANCEL) {
+            super.dispatchTouchEvent(android.view.MotionEvent.obtain(ev).apply { action = android.view.MotionEvent.ACTION_CANCEL })
+        }
+        return true
+    }
+
+    private fun confirmUninstall(item: Item) {
+        if (item !is Item.App) return
+        val pkg = item.component.packageName
+        val info = try {
+            packageManager.getApplicationInfo(pkg, 0)
+        } catch (e: Exception) {
+            return
+        }
+        val system = info.flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM != 0
+        if (system) {
+            android.widget.Toast.makeText(this, R.string.uninstall_system_app, android.widget.Toast.LENGTH_SHORT).show()
+            return
+        }
+        org.smartiscan.ui.app.AlertDialog.Builder(this)
+            .setMessage(getString(R.string.uninstall_app_message, item.title))
+            .setNegativeButton(R.string.cancel, null)
+            .setPositiveButton(R.string.uninstall_confirm) { _, _ -> uninstall(pkg) }
+            .show()
+    }
+
+    private fun uninstall(pkg: String) {
+        val pi = android.app.PendingIntent.getBroadcast(
+            this, 0, android.content.Intent("org.smartiscan.launcher.UNINSTALLED").setPackage(packageName),
+            android.app.PendingIntent.FLAG_IMMUTABLE,
+        )
+        packageManager.packageInstaller.uninstall(pkg, pi.intentSender)
+    }
+
     private fun dockSlots(grid: GridMode) = if (grid.cells >= 16) 4 else 3
 
     private fun onThemeChanged() {
@@ -142,6 +326,8 @@ class Launcher : Activity() {
         painter.configure(sp, scale)
         val gaussian = skin.gaussian && !transparent
         backdrop.windowHeight = h - navPx
+        // the backdrop reaches below the screen so the lifted desktop (moved up by the status bar) stays covered
+        (backdrop.layoutParams as FrameLayout.LayoutParams).height = h + (sp.statusBar * scale).roundToInt()
         val debug = android.provider.Settings.Secure.getInt(contentResolver, "smartiscan_launcher_debug_blur", 0)
         backdrop.blurRadius = (if (debug > 0) debug.toFloat() else BLUR_RADIUS) * scale
         backdrop.mode = when {
@@ -161,6 +347,8 @@ class Launcher : Activity() {
         }.also { dots.layoutParams = it }
         dock.spec = sp; dock.scale = scale; dock.transparent = transparent; dock.grid = s.grid
         dots.spec = sp; dots.scale = scale
+        dragLayer.spec = sp; dragLayer.scale = scale; dragLayer.transparent = transparent; dragLayer.grid = s.grid
+        dragLayer.windowHeight = h - navPx
         bind()
     }
 
@@ -200,6 +388,11 @@ class Launcher : Activity() {
     companion object {
         /** Page dots centre below the top of the dock, design px (A11 measured). */
         const val DOTS_BELOW_DOCK_TOP = 33f
+        /** Lift animation, ms. TODO(verify) A11 frames. */
+        const val LIFT_MS = 200L
+        /** Side strip that turns the page while dragging, design px, and the hold time. */
+        const val EDGE = 60f
+        const val EDGE_HOLD_MS = 600L
         /** Blur of the wallpaper for the gaussian themes, design px (RenderEffect radius). Fitted to A11 aero. */
         const val BLUR_RADIUS = 120f
     }

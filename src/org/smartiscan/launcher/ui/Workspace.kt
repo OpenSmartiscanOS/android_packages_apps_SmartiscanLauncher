@@ -18,6 +18,15 @@ class Workspace(context: Context) : ViewGroup(context) {
     interface Callbacks {
         fun onCellTap(page: Int, cell: Int)
         fun onPageChanged(page: Int, offset: Float)
+        /** Long press on a cell; true if a drag starts (the Launcher then takes the touch stream). */
+        fun onCellLongPress(page: Int, cell: Int, x: Float, y: Float): Boolean
+    }
+
+    private var longPressed = false
+    private val longPress = Runnable {
+        val page = pages.getOrNull(currentPage) ?: return@Runnable
+        val cell = page.cellAt(downX, downY)
+        if (cell >= 0 && callbacks?.onCellLongPress(currentPage, cell, downX, downY) == true) longPressed = true
     }
 
     var callbacks: Callbacks? = null
@@ -56,7 +65,7 @@ class Workspace(context: Context) : ViewGroup(context) {
         report()
     }
 
-    private fun snapTo(page: Int) {
+    fun snapTo(page: Int) {
         currentPage = page.coerceIn(0, (childCount - 1).coerceAtLeast(0))
         val dx = currentPage * width - scrollX
         scroller.startScroll(scrollX, 0, dx, 0, (250 + abs(dx) * 150 / width.coerceAtLeast(1)).coerceAtMost(400))
@@ -96,9 +105,13 @@ class Workspace(context: Context) : ViewGroup(context) {
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 downX = ev.x; downY = ev.y; lastX = ev.x
+                longPressed = false
                 if (!scroller.isFinished) { scroller.forceFinished(true); dragging = true }
+                else postDelayed(longPress, ViewConfiguration.getLongPressTimeout().toLong())
             }
             MotionEvent.ACTION_MOVE -> {
+                if (longPressed) return true
+                if (abs(ev.x - downX) > slop || abs(ev.y - downY) > slop) removeCallbacks(longPress)
                 if (!dragging && abs(ev.x - downX) > slop) { dragging = true; lastX = ev.x }
                 if (dragging) {
                     val max = ((childCount - 1) * width).coerceAtLeast(0)
@@ -110,7 +123,10 @@ class Workspace(context: Context) : ViewGroup(context) {
                 }
             }
             MotionEvent.ACTION_UP -> {
-                if (dragging) {
+                removeCallbacks(longPress)
+                if (longPressed) {
+                    longPressed = false
+                } else if (dragging) {
                     vt.computeCurrentVelocity(1000)
                     val v = vt.xVelocity
                     val target = when {
@@ -130,6 +146,8 @@ class Workspace(context: Context) : ViewGroup(context) {
                 vt.recycle(); velocity = null
             }
             MotionEvent.ACTION_CANCEL -> {
+                removeCallbacks(longPress)
+                longPressed = false
                 if (dragging) snapTo(currentPage)
                 dragging = false
                 vt.recycle(); velocity = null

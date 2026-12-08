@@ -15,6 +15,7 @@ import org.smartiscan.launcher.model.Item
  */
 class CellPainter(private val ctx: Context, private val skin: LauncherSkin, val icons: IconFactory) {
     private val text = TextPaint(Paint.ANTI_ALIAS_FLAG)
+    private val darkText = TextPaint(Paint.ANTI_ALIAS_FLAG)
     private val bitmapPaint = Paint(Paint.FILTER_BITMAP_FLAG)
 
     /** Per spec and theme: call after a theme or layout change. */
@@ -23,6 +24,11 @@ class CellPainter(private val ctx: Context, private val skin: LauncherSkin, val 
         text.typeface = skin.textTypeface()
         text.color = skin.textColor
         text.setShadowLayer(skin.textShadowRadius * scale, skin.textShadowDx * scale, skin.textShadowDy * scale, skin.textShadowColor)
+        // names on a lifted brick (A11 *_light colours)
+        darkText.set(text)
+        darkText.color = skin.color("def_apps_text_color_light", 0x9E000000.toInt())
+        darkText.setShadowLayer(skin.textShadowRadius * scale, skin.textShadowDx * scale, skin.textShadowDy * scale,
+            skin.color("def_apps_shadow_color_light", 0))
     }
 
     fun drawTexture(c: Canvas, d: Drawable?, l: Float, t: Float, r: Float, b: Float) {
@@ -34,8 +40,9 @@ class CellPainter(private val ctx: Context, private val skin: LauncherSkin, val 
     /** [l],[t],[w],[h]: the cell in px. [showName]: A11 SHOW_APP_NAME. */
     fun drawItem(
         c: Canvas, item: Item, l: Float, t: Float, w: Float, h: Float,
-        spec: LayoutSpec, scale: Float, transparent: Boolean, showName: Boolean = true,
+        spec: LayoutSpec, scale: Float, transparent: Boolean, showName: Boolean = true, dark: Boolean = false,
     ) {
+        val text = if (dark) darkText else text
         val cx = l + w / 2f
         val cy = t + h / 2f
         val offset = spec.f(if (showName) "icon_offset_y" else "icon_offset_y_without_app_name") * scale
