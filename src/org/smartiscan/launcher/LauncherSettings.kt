@@ -1,0 +1,26 @@
+package org.smartiscan.launcher
+
+import android.content.ContentResolver
+import android.provider.Settings
+import org.smartiscan.launcher.layout.GridMode
+import org.smartiscan.launcher.layout.Overview
+
+/**
+ * Launcher settings in Settings.Secure (A11 kept them in Settings.Global: launcher_mode,
+ * multi_block_mode, launcher_grid_theme, ...). Written by the launcher and by Settings (P3.2).
+ */
+object LauncherSettings {
+    /** Cells per page: 9, 12, 16 or 20 (A11 launcher_mode). */
+    const val MODE = "smartiscan_launcher_mode"
+    /** Page overview: 36/81 (9 grid), 48, 64, 80 (A11 multi_block_mode). */
+    const val OVERVIEW = "smartiscan_launcher_overview"
+    /** 1: transparent cells, no textures (A11 launcher_grid_theme). */
+    const val TRANSPARENT = "smartiscan_launcher_transparent"
+
+    fun grid(cr: ContentResolver): GridMode = GridMode.of(Settings.Secure.getInt(cr, MODE, 20)) ?: GridMode.G20
+
+    fun overview(cr: ContentResolver, grid: GridMode): Overview =
+        Overview.of(Settings.Secure.getInt(cr, OVERVIEW, 0))?.takeIf { it.grid == grid } ?: Overview.defaultFor(grid)
+
+    fun transparent(cr: ContentResolver): Boolean = Settings.Secure.getInt(cr, TRANSPARENT, 0) == 1
+}

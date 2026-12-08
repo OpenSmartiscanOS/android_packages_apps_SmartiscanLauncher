@@ -1,0 +1,399 @@
+package org.smartiscan.launcher.model
+
+import android.content.ComponentName
+import android.content.ContentValues
+import android.content.Context
+import android.content.pm.LauncherActivityInfo
+import android.content.pm.LauncherApps
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.Looper
+import android.os.Process
+import android.os.UserHandle
+import android.os.UserManager
+import org.smartiscan.launcher.layout.GridMode
+import java.text.Collator
+import java.util.Locale
+import java.util.concurrent.CopyOnWriteArrayList
+
+/**
+ * The desktop: pages of cells and the dock (A11 data.C0928b). Owned by a background thread; the UI
+ * gets immutable [Snapshot]s through [Listener]. Every change is written to [LauncherDb] at once.
+ */
+class WorkspaceModel(private val context: Context) {
+    /** What the UI draws. */
+    class Snapshot(
+        val grid: GridMode,
+        val dockSlots: Int,
+        val pages: List<Page>,
+        /** cells[page][cell], null = empty */
+        val cells: List<List<Item?>>,
+        val dock: List<Item?>,
+    )
+
+    fun interface Listener {
+        fun onChanged(snapshot: Snapshot)
+    }
+
+    private val thread = HandlerThread("launcher-model").apply { start() }
+    private val worker = Handler(thread.looper)
+    private val main = Handler(Looper.getMainLooper())
+    private val listeners = CopyOnWriteArrayList<Listener>()
+    private val db = LauncherDb(context)
+    private val launcherApps = context.getSystemService(LauncherApps::class.java)
+    private val userManager = context.getSystemService(UserManager::class.java)
+
+    private var grid = GridMode.G20
+    private var dockSlots = 4
+    private val pages = ArrayList<Page>()
+    private val cells = ArrayList<Array<Item?>>()
+    private var dock = arrayOfNulls<Item>(4)
+    private var nextId = 1L
+    private var started = false
+
+    @Volatile
+    var snapshot: Snapshot? = null
+        private set
+
+    fun addListener(l: Listener) {
+        listeners.add(l)
+        snapshot?.let { s -> main.post { l.onChanged(s) } }
+    }
+
+    fun removeListener(l: Listener) {
+        listeners.remove(l)
+    }
+
+    /** Loads the desktop for [grid] with [dockSlots] dock slots (A11 dock_app_count). */
+    fun start(grid: GridMode, dockSlots: Int) = worker.post {
+        if (started) {
+            if (grid != this.grid || dockSlots != this.dockSlots) setGrid(grid, dockSlots)
+            return@post
+        }
+        started = true
+        load(grid, dockSlots)
+        launcherApps.registerCallback(callback, worker)
+        publish()
+    }
+
+    /** Changes the grid: items keep their order and flow into the new pages (TODO(verify): A11 reflow). */
+    fun setGrid(grid: GridMode, dockSlots: Int) = worker.post {
+        if (grid == this.grid && dockSlots == this.dockSlots) return@post
+        val order = desktopItemsInOrder()
+        val dockItems = dock.filterNotNull()
+        this.grid = grid
+        this.dockSlots = dockSlots
+        dock = arrayOfNulls(dockSlots)
+        val overflow = ArrayList<Item>()
+        dockItems.forEachIndexed { i, it -> if (i < dockSlots) dock[i] = it.also { x -> x.cell = i } else overflow.add(it) }
+        val oldPages = ArrayList(pages)
+        pages.clear()
+        cells.clear()
+        flow(order + overflow)
+        // keep titles and flags of pages that still exist
+        for (i in pages.indices) if (i < oldPages.size) pages[i] = oldPages[i]
+        db.setMeta("grid", grid.cells.toString())
+        saveAll()
+        publish()
+    }
+
+    // ------------------------------------------------------------------ loading
+
+    private fun load(grid: GridMode, dockSlots: Int) {
+        this.grid = grid
+        this.dockSlots = dockSlots
+        pages.clear()
+        cells.clear()
+        dock = arrayOfNulls(dockSlots)
+        val saved = db.meta("grid")?.toIntOrNull()?.let { GridMode.of(it) }
+        if (saved == null) {
+            createDefault()
+            db.setMeta("grid", grid.cells.toString())
+            saveAll()
+            return
+        }
+        readDb(saved)
+        if (saved != grid) {
+            val order = desktopItemsInOrder()
+            pages.clear()
+            cells.clear()
+            flow(order)
+            db.setMeta("grid", grid.cells.toString())
+        }
+        reconcile()
+        saveAll()
+    }
+
+    private fun readDb(saved: GridMode) {
+        val r = db.readableDatabase
+        r.rawQuery("SELECT idx, title, hidden, locked FROM pages ORDER BY idx", null).use { c ->
+            while (c.moveToNext()) {
+                pages.add(Page(c.getString(1) ?: "", c.getInt(2) != 0, c.getInt(3) != 0))
+                cells.add(arrayOfNulls(saved.cells))
+            }
+        }
+        val folders = HashMap<Long, Item.Folder>()
+        val children = ArrayList<Item>()
+        r.rawQuery("SELECT _id, type, container, page, cell, title, component, package, shortcut_id, user_serial FROM items", null).use { c ->
+            while (c.moveToNext()) {
+                val id = c.getLong(0)
+                nextId = maxOf(nextId, id + 1)
+                val user = userManager.getUserForSerialNumber(c.getLong(9)) ?: continue
+                val item: Item = when (c.getInt(1)) {
+                    LauncherDb.TYPE_APP -> Item.App(
+                        id, c.getLong(2), c.getInt(3), c.getInt(4), c.getString(5) ?: "",
+                        ComponentName.unflattenFromString(c.getString(6) ?: "") ?: continue, user,
+                    )
+                    LauncherDb.TYPE_SHORTCUT -> Item.Shortcut(
+                        id, c.getLong(2), c.getInt(3), c.getInt(4), c.getString(5) ?: "",
+                        c.getString(7) ?: continue, c.getString(8) ?: continue, user,
+                    )
+                    else -> Item.Folder(id, c.getLong(2), c.getInt(3), c.getInt(4), c.getString(5) ?: "").also { folders[id] = it }
+                }
+                children.add(item)
+            }
+        }
+        for (item in children) {
+            when (item.container) {
+                Container.DESKTOP -> {
+                    while (item.page >= pages.size) {
+                        pages.add(Page())
+                        cells.add(arrayOfNulls(saved.cells))
+                    }
+                    val slots = cells[item.page]
+                    if (item.cell in slots.indices && slots[item.cell] == null) slots[item.cell] = item
+                }
+                Container.DOCK -> if (item.cell in dock.indices && dock[item.cell] == null) dock[item.cell] = item
+                else -> folders[item.container]?.items?.add(item)
+            }
+        }
+        for (f in folders.values) f.items.sortBy { it.cell }
+    }
+
+    /** Items that still exist; apps installed while we were not running go to the end. */
+    private fun reconcile() {
+        val installed = launchableApps()
+        val keys = installed.map { key(it.componentName, it.user) }.toHashSet()
+        forEachItem { item, remove ->
+            if (item is Item.App && key(item.component, item.user) !in keys) remove()
+        }
+        val present = HashSet<String>()
+        forEachItem { item, _ -> if (item is Item.App) present.add(key(item.component, item.user)) }
+        for (info in installed) {
+            if (key(info.componentName, info.user) !in present) append(newApp(info))
+        }
+        dropEmptyFolders()
+    }
+
+    private fun createDefault() {
+        val apps = launchableApps().filter { it.user == Process.myUserHandle() }.toMutableList()
+        fun take(role: DefaultLayout.Role): LauncherActivityInfo? {
+            val pkg = DefaultLayout.resolve(context, role) ?: return null
+            val info = apps.firstOrNull { it.componentName.packageName == pkg } ?: return null
+            apps.remove(info)
+            return info
+        }
+        DefaultLayout.DOCK.take(dockSlots).forEachIndexed { i, role ->
+            take(role)?.let { dock[i] = newApp(it).apply { container = Container.DOCK; cell = i } }
+        }
+        compactDock()
+        val first = DefaultLayout.pageOrder(grid).mapNotNull { take(it) }
+        val collator = Collator.getInstance(Locale.getDefault())
+        val rest = apps.sortedWith { a, b -> collator.compare(a.label.toString(), b.label.toString()) }
+        flow((first + rest).map { newApp(it) })
+        if (pages.isEmpty()) addPage()
+    }
+
+    // ------------------------------------------------------------------ helpers
+
+    private fun launchableApps(): List<LauncherActivityInfo> =
+        launcherApps.profiles.flatMap { user -> launcherApps.getActivityList(null, user) }
+            .filter { it.componentName.packageName != context.packageName }
+
+    private fun newApp(info: LauncherActivityInfo) = Item.App(
+        nextId++, Container.DESKTOP, 0, 0, info.label.toString(), info.componentName, info.user,
+    )
+
+    private fun key(c: ComponentName, user: UserHandle) = c.flattenToShortString() + "#" + user.hashCode()
+
+    private fun addPage(): Array<Item?> {
+        pages.add(Page())
+        return arrayOfNulls<Item>(grid.cells).also { cells.add(it) }
+    }
+
+    /** Lays [items] out from the first page, filling pages in order. */
+    private fun flow(items: List<Item>) {
+        var p = -1
+        var slot = grid.cells
+        for (item in items) {
+            if (slot >= grid.cells) {
+                p++
+                if (p >= cells.size) addPage()
+                slot = 0
+            }
+            item.container = Container.DESKTOP
+            item.page = p
+            item.cell = slot
+            cells[p][slot++] = item
+        }
+    }
+
+    /** First free cell after the last used one (A11 puts new apps at the end). */
+    private fun append(item: Item) {
+        var lastPage = cells.indexOfLast { page -> page.any { it != null } }
+        if (lastPage < 0) lastPage = 0
+        if (cells.isEmpty()) addPage()
+        val page = cells[lastPage]
+        val last = page.indexOfLast { it != null }
+        val (p, c) = if (last + 1 < grid.cells) lastPage to last + 1 else {
+            if (lastPage + 1 >= cells.size) addPage()
+            lastPage + 1 to 0
+        }
+        item.container = Container.DESKTOP
+        item.page = p
+        item.cell = c
+        cells[p][c] = item
+    }
+
+    private fun desktopItemsInOrder(): List<Item> = cells.flatMap { it.filterNotNull() }
+
+    private fun compactDock() {
+        val list = dock.filterNotNull()
+        dock = arrayOfNulls(dockSlots)
+        list.forEachIndexed { i, it -> dock[i] = it.also { x -> x.cell = i } }
+    }
+
+    private inline fun forEachItem(action: (Item, () -> Unit) -> Unit) {
+        for (page in cells) for (i in page.indices) {
+            val item = page[i] ?: continue
+            action(item) { page[i] = null }
+            if (item is Item.Folder) {
+                val it = item.items.iterator()
+                while (it.hasNext()) action(it.next()) { it.remove() }
+            }
+        }
+        for (i in dock.indices) {
+            val item = dock[i] ?: continue
+            action(item) { dock[i] = null }
+            if (item is Item.Folder) {
+                val it = item.items.iterator()
+                while (it.hasNext()) action(it.next()) { it.remove() }
+            }
+        }
+    }
+
+    /** A folder with one app left becomes that app; an empty one goes (A11). */
+    private fun dropEmptyFolders() {
+        fun fix(item: Item?): Item? {
+            if (item !is Item.Folder) return item
+            return when (item.items.size) {
+                0 -> null
+                1 -> item.items[0].also { it.container = item.container; it.page = item.page; it.cell = item.cell }
+                else -> item
+            }
+        }
+        for (page in cells) for (i in page.indices) page[i] = fix(page[i])
+        for (i in dock.indices) dock[i] = fix(dock[i])
+    }
+
+    private fun saveAll() {
+        val w = db.writableDatabase
+        w.beginTransaction()
+        try {
+            w.delete("items", null, null)
+            w.delete("pages", null, null)
+            pages.forEachIndexed { i, p ->
+                w.insert("pages", null, ContentValues().apply {
+                    put("idx", i)
+                    put("title", p.title)
+                    put("hidden", if (p.hidden) 1 else 0)
+                    put("locked", if (p.locked) 1 else 0)
+                })
+            }
+            fun write(item: Item) {
+                val v = ContentValues()
+                v.put("_id", item.id)
+                v.put("container", item.container)
+                v.put("page", item.page)
+                v.put("cell", item.cell)
+                v.put("title", item.title)
+                when (item) {
+                    is Item.App -> {
+                        v.put("type", LauncherDb.TYPE_APP)
+                        v.put("component", item.component.flattenToString())
+                        v.put("user_serial", userManager.getSerialNumberForUser(item.user))
+                    }
+                    is Item.Shortcut -> {
+                        v.put("type", LauncherDb.TYPE_SHORTCUT)
+                        v.put("package", item.packageName)
+                        v.put("shortcut_id", item.shortcutId)
+                        v.put("user_serial", userManager.getSerialNumberForUser(item.user))
+                    }
+                    is Item.Folder -> {
+                        v.put("type", LauncherDb.TYPE_FOLDER)
+                        v.put("user_serial", 0)
+                    }
+                }
+                w.insert("items", null, v)
+                if (item is Item.Folder) item.items.forEachIndexed { i, child ->
+                    child.container = item.id
+                    child.cell = i
+                    write(child)
+                }
+            }
+            for (page in cells) for (item in page) item?.let { write(it) }
+            for (item in dock) item?.let { write(it) }
+            w.setTransactionSuccessful()
+        } finally {
+            w.endTransaction()
+        }
+    }
+
+    private fun publish() {
+        val s = Snapshot(
+            grid, dockSlots, pages.map { it.copy() },
+            cells.map { page -> page.map { copy(it) } }, dock.map { copy(it) },
+        )
+        snapshot = s
+        main.post { for (l in listeners) l.onChanged(s) }
+    }
+
+    private fun copy(item: Item?): Item? = when (item) {
+        null -> null
+        is Item.App -> item.copy()
+        is Item.Shortcut -> item.copy()
+        is Item.Folder -> item.copy(items = item.items.mapNotNull { copy(it) }.toMutableList())
+    }
+
+    // ------------------------------------------------------------------ package changes
+
+    private val callback = object : LauncherApps.Callback() {
+        override fun onPackageRemoved(packageName: String, user: UserHandle) {
+            forEachItem { item, remove ->
+                if ((item is Item.App && item.component.packageName == packageName && item.user == user) ||
+                    (item is Item.Shortcut && item.packageName == packageName && item.user == user)
+                ) remove()
+            }
+            dropEmptyFolders()
+            saveAll()
+            publish()
+        }
+
+        override fun onPackageAdded(packageName: String, user: UserHandle) = changed()
+
+        override fun onPackageChanged(packageName: String, user: UserHandle) = changed()
+
+        override fun onPackagesAvailable(packageNames: Array<out String>, user: UserHandle, replacing: Boolean) = changed()
+
+        override fun onPackagesUnavailable(packageNames: Array<out String>, user: UserHandle, replacing: Boolean) {
+            if (!replacing) changed()
+        }
+
+        private fun changed() {
+            reconcile()
+            saveAll()
+            publish()
+        }
+    }
+
+}
