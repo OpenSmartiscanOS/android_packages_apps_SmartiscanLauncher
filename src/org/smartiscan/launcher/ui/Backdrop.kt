@@ -35,11 +35,11 @@ class Backdrop(context: Context, private val skin: LauncherSkin) : View(context)
 
     /** Window height without a 3-button bar, px: the A11 window the wallpaper is stretched to. */
     var windowHeight = 0
-        set(v) { field = v; invalidate() }
+        set(v) { field = v; replicaDirty = true; invalidate() }
 
     /** Blur radius in px (RenderEffect radius). */
     var blurRadius = 0f
-        set(v) { field = v; updateEffect() }
+        set(v) { field = v; replicaDirty = true; updateEffect() }
 
     private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
     private var small: Bitmap? = null
@@ -66,6 +66,7 @@ class Backdrop(context: Context, private val skin: LauncherSkin) : View(context)
             }
             post {
                 small = b
+                replicaDirty = true
                 invalidate()
             }
         }
@@ -90,6 +91,29 @@ class Backdrop(context: Context, private val skin: LauncherSkin) : View(context)
                 canvas.drawBitmap(it, null, Rect(0, 0, width, h), paint)
             }
         }
+    }
+
+    private val replica = android.graphics.RenderNode("launcher-backdrop-replica")
+    private var replicaDirty = true
+
+    /**
+     * Draws the blurred wallpaper as this view shows it (window coordinates), for nodes A11 draws with
+     * the blur texture (TEXTURE_ID_BLUR_BACKGROUND, e.g. the lock cover of gaussian themes). False when
+     * there is none (other modes, not loaded, software canvas).
+     */
+    fun drawBlurred(canvas: Canvas): Boolean {
+        val b = small ?: return false
+        if (mode != Mode.BLURRED_WALLPAPER || !canvas.isHardwareAccelerated || width == 0) return false
+        if (replicaDirty || replica.width != width || replica.height != height) {
+            replica.setPosition(0, 0, width, height)
+            replica.setRenderEffect(if (blurRadius > 0f) RenderEffect.createBlurEffect(blurRadius, blurRadius, Shader.TileMode.CLAMP) else null)
+            val c = replica.beginRecording(width, height)
+            c.drawBitmap(b, null, Rect(0, 0, width, if (windowHeight > 0) windowHeight else height), paint)
+            replica.endRecording()
+            replicaDirty = false
+        }
+        canvas.drawRenderNode(replica)
+        return true
     }
 
     companion object {

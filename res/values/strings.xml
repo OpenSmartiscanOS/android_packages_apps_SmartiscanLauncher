@@ -21,4 +21,9 @@
     <string name="folder_name">Folder</string>
     <string name="multi_uninstall_message">Delete the selected apps?</string>
     <string name="folder_title_dialog">Enter Title</string>
+    <!-- locked pages (A11 change_pwd_title / btn_setting; the message is ours: the screen lock replaces the privacy password) -->
+    <string name="lock_page_title">Prompt</string>
+    <string name="lock_page_need_screen_lock">To lock pages, set a screen lock first. Locked pages open with your fingerprint or screen lock.</string>
+    <string name="lock_page_settings">Go to settings</string>
+    <string name="lock_page_verify">Unlock locked page</string>
 </resources>

@@ -87,9 +87,10 @@ class Launcher : Activity() {
         onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT) {
             when {
                 folderView.visibility == View.VISIBLE -> closeFolder()
+                overviewView.floatPage >= 0 -> overviewView.closeFloat()
                 previewSort != null -> endSortPreview(false)
                 inEdit -> leaveEdit()
-                inOverview -> exitOverview(workspace.currentPage)
+                inOverview -> exitOverview(modelPage(workspace.currentPage))
             }
         }
         skin = LauncherSkin(this)
@@ -106,6 +107,10 @@ class Launcher : Activity() {
         scene.addView(dock, FrameLayout.LayoutParams(-1, 0))
         scene.addView(dots, FrameLayout.LayoutParams(-1, 0))
         overviewView = OverviewView(this, painter, skin).apply { visibility = View.GONE }
+        overviewView.backdrop = backdrop
+        overviewView.onFloatClosed = { onFloatClosed() }
+        // the dim of a floating page also covers the strip the moved-up scene leaves at the bottom
+        scene.clipChildren = false
         scene.addView(overviewView, FrameLayout.LayoutParams(-1, -1))
         toolbar = org.smartiscan.launcher.ui.EditToolbar(this, painter, skin).apply { visibility = View.GONE }
         scene.addView(toolbar, FrameLayout.LayoutParams(-1, 0))
@@ -118,7 +123,10 @@ class Launcher : Activity() {
         }
         scene.addView(topLabel, FrameLayout.LayoutParams(-1, 0))
         overviewView.callbacks = object : OverviewView.Callbacks {
-            override fun onPageTap(page: Int) = exitOverview(page)
+            override fun onPageTap(page: Int) = overviewPageTap(page)
+            override fun onFloatItemTap(page: Int, cell: Int) {
+                snapshot?.cells?.getOrNull(page)?.getOrNull(cell)?.let { launch(it, overviewView, -1) }
+            }
             override fun onTitleEdit(page: Int) = editPageTitle(page)
             override fun onIconTap(page: Int, cell: Int) {
                 if (previewSort != null) return
@@ -126,12 +134,8 @@ class Launcher : Activity() {
                 if (!selected.remove(item.id)) selected.add(item.id)
                 updateEditViews()
             }
-            override fun onEyeTap(page: Int) {
-                snapshot?.pages?.getOrNull(page)?.let { app.model.setPageFlags(page, hidden = !it.hidden) }
-            }
-            override fun onLockTap(page: Int) {
-                snapshot?.pages?.getOrNull(page)?.let { app.model.setPageFlags(page, locked = !it.locked) }
-            }
+            override fun onEyeTap(page: Int) = eyeTap(page)
+            override fun onLockTap(page: Int) = lockTap(page)
             override fun onIconLongPress(page: Int, cell: Int, x: Float, y: Float): Boolean {
                 if (previewSort != null) return false
                 val item = overviewView.cells.getOrNull(page)?.getOrNull(cell) ?: return false
@@ -171,7 +175,7 @@ class Launcher : Activity() {
         }
         workspace.callbacks = object : Workspace.Callbacks {
             override fun onCellTap(page: Int, cell: Int) {
-                snapshot?.cells?.getOrNull(page)?.getOrNull(cell)?.let { launch(it, workspace.pages[page], cell) }
+                snapshot?.cells?.getOrNull(modelPage(page))?.getOrNull(cell)?.let { launch(it, workspace.pages[page], cell) }
             }
 
             override fun onPageChanged(page: Int, offset: Float) {
@@ -179,12 +183,12 @@ class Launcher : Activity() {
             }
 
             override fun onCellLongPress(page: Int, cell: Int, x: Float, y: Float): Boolean {
-                val item = snapshot?.cells?.getOrNull(page)?.getOrNull(cell) ?: return false
+                val item = snapshot?.cells?.getOrNull(modelPage(page))?.getOrNull(cell) ?: return false
                 val sp = spec ?: return false
                 val sc = Design.scale(this@Launcher)
                 val l = sp.cellLeft(cell % sp.cols) * sc
                 val t = sp.cellTop(cell / sp.cols) * sc
-                startDrag(DragState(item, WorkspaceModel.Loc(org.smartiscan.launcher.model.Container.DESKTOP, page, cell), cell, x - l, y - t), x, y)
+                startDrag(DragState(item, WorkspaceModel.Loc(org.smartiscan.launcher.model.Container.DESKTOP, modelPage(page), cell), cell, x - l, y - t), x, y)
                 workspace.pages[page].liftedCell = cell
                 return true
             }
@@ -225,6 +229,8 @@ class Launcher : Activity() {
         setContentView(root)
         ThemeManager.from(this).addListener(mainExecutor, themeListener)
         registerReceiver(wallpaperReceiver, android.content.IntentFilter(android.content.Intent.ACTION_WALLPAPER_CHANGED), RECEIVER_EXPORTED)
+        // protected broadcast, only the system sends it
+        registerReceiver(screenOff, android.content.IntentFilter(android.content.Intent.ACTION_SCREEN_OFF), RECEIVER_EXPORTED)
         val grid = LauncherSettings.grid(contentResolver)
         app.model.addListener(listener)
         app.model.start(grid, dockSlots(grid))
@@ -245,6 +251,7 @@ class Launcher : Activity() {
         app.model.removeListener(listener)
         ThemeManager.from(this).removeListener(themeListener)
         unregisterReceiver(wallpaperReceiver)
+        unregisterReceiver(screenOff)
         super.onDestroy()
     }
 
@@ -254,7 +261,7 @@ class Launcher : Activity() {
         if (keyCode == android.view.KeyEvent.KEYCODE_MENU && drag == null) {
             when {
                 inEdit -> leaveEdit()
-                inOverview -> exitOverview(workspace.currentPage)
+                inOverview -> exitOverview(modelPage(workspace.currentPage))
                 else -> enterOverview()
             }
             return true
@@ -267,13 +274,13 @@ class Launcher : Activity() {
         // HOME while the overview is open goes back to the desktop
         closeFolder()
         if (inEdit) leaveEdit()
-        if (inOverview) exitOverview(workspace.currentPage)
+        if (inOverview) exitOverview(modelPage(workspace.currentPage))
     }
 
     private fun enterOverview() {
         if (snapshot == null || spec == null) return
         inOverview = true
-        overviewView.firstPage = workspace.currentPage / overviewView.perScreen * overviewView.perScreen
+        overviewView.firstPage = modelPage(workspace.currentPage) / overviewView.perScreen * overviewView.perScreen
         workspace.visibility = View.INVISIBLE
         dots.visibility = View.INVISIBLE
         overviewView.visibility = View.VISIBLE
@@ -281,12 +288,17 @@ class Launcher : Activity() {
         relayout()
     }
 
+    /** [page]: model page; a hidden or locked page is not on the desktop, the nearest open page before it is shown. */
     private fun exitOverview(page: Int) {
+        if (overviewView.floatPage >= 0) {
+            overviewView.dropFloat()
+            onFloatClosed()
+        }
         inOverview = false
         overviewView.visibility = View.GONE
         workspace.visibility = View.VISIBLE
         dock.gear = false
-        workspace.setPage(page)
+        workspace.setPage(deskPages.indexOfLast { it <= page }.coerceAtLeast(0))
         relayout()
     }
 
@@ -549,7 +561,7 @@ class Launcher : Activity() {
                     val cx = dragLayer.cellX + (sp?.cellWidth ?: 0f) * sc / 2
                     val cy = dragLayer.cellY + (sp?.cellHeight ?: 0f) * sc / 2 + shift
                     val cell = workspace.pages.getOrNull(page)?.cellAt(cx, cy) ?: -1
-                    if (cell >= 0) app.model.move(d.from, WorkspaceModel.Loc(org.smartiscan.launcher.model.Container.DESKTOP, page, cell))
+                    if (cell >= 0) app.model.move(d.from, WorkspaceModel.Loc(org.smartiscan.launcher.model.Container.DESKTOP, modelPage(page), cell))
                 }
             }
         }
@@ -647,6 +659,18 @@ class Launcher : Activity() {
         overviewSpec = osp
         overviewView.spec = osp; overviewView.pageSpec = sp; overviewView.overview = ov
         overviewView.scale = scale; overviewView.transparent = transparent; overviewView.grid = s.grid
+        // A11 FloatPageNode: float_page_*_scale_need_div_2 / 2 - 0.1; the 81 overview grows like the 36 one
+        var fx = (osp.values["float_page_x_scale_need_div_2"] ?: 3) / 2f - 0.1f
+        var fy = (osp.values["float_page_y_scale_need_div_2"] ?: 3) / 2f - 0.1f
+        if (ov == org.smartiscan.launcher.layout.Overview.O81) {
+            val o36 = LayoutSpec.create(app.tables, windowH, statusH, s.grid, org.smartiscan.launcher.layout.Overview.O36, transparent)
+            fx *= o36.pageWidth / osp.pageWidth
+            fy *= o36.pageHeight / osp.pageHeight
+        }
+        overviewView.floatScaleX = fx
+        overviewView.floatScaleY = fy
+        // A11: the centre of the window (the whole screen), the scene being moved up by the status bar
+        overviewView.floatCenterY = h / 2f
         val dockSpec = if (inOverview) osp else sp
         painter.configure(sp, scale)
         val gaussian = skin.gaussian && !transparent
@@ -686,21 +710,121 @@ class Launcher : Activity() {
     }
 
 
+    /** Desktop page i shows model page deskPages[i]: A11 keeps hidden and locked pages off the desktop. */
+    private var deskPages = intArrayOf()
+
+    // ------------------------------------------------------------------ hidden / locked pages (A11 PageTitleView)
+
+    /** A11 C1086t.J: locked pages were verified since the screen was last locked (reset on screen off). */
+    private var pagesVerified = false
+    private val screenOff = object : android.content.BroadcastReceiver() {
+        override fun onReceive(c: android.content.Context, i: android.content.Intent) { pagesVerified = false }
+    }
+
+    private fun pageEmpty(page: Int) = snapshot?.cells?.getOrNull(page)?.all { it == null } != false
+
+    /**
+     * A11 Page.c0 / PageTitleView click: an open page is entered; a hidden page floats over the dimmed
+     * overview (A11 FloatPageNode) with its apps usable; a locked page floats once verified.
+     */
+    private fun overviewPageTap(page: Int) {
+        val pg = snapshot?.pages?.getOrNull(page)
+        when {
+            pg == null || (!pg.hidden && !pg.locked) -> exitOverview(page)
+            pg.hidden -> openFloat(page)
+            else -> verifyPages { openFloat(page) }
+        }
+    }
+
+    private fun openFloat(page: Int) {
+        if (overviewView.floatPage >= 0) return
+        // A11 hides the status bar and moves the scene up by it while a page floats
+        window.insetsController?.hide(WindowInsets.Type.statusBars())
+        scene.animate().translationY(-liftShift()).setDuration(FLOAT_MS).start()
+        overviewView.openFloat(page)
+    }
+
+    private fun onFloatClosed() {
+        scene.animate().translationY(0f).setDuration(LIFT_MS).start()
+        if (!inEdit) window.insetsController?.show(WindowInsets.Type.statusBars())
+    }
+
+    /** A11 clickOnEditModeHideIconLogic: open <-> hidden; nothing on empty or locked pages. */
+    private fun eyeTap(page: Int) {
+        val pg = snapshot?.pages?.getOrNull(page) ?: return
+        if (pageEmpty(page) || pg.locked) return
+        app.model.setPageFlags(page, hidden = !pg.hidden)
+    }
+
+    /**
+     * A11 clickOnEditModeLockIconLogic, with the screen lock instead of the Smartisan privacy password:
+     * no screen lock -> ask to set one; open -> locked; locked -> open once verified (A11 asks again
+     * after the screen was locked). Nothing on empty or hidden pages.
+     */
+    private fun lockTap(page: Int) {
+        val pg = snapshot?.pages?.getOrNull(page) ?: return
+        if (pageEmpty(page) || pg.hidden) return
+        val km = getSystemService(android.app.KeyguardManager::class.java)
+        if (km?.isDeviceSecure != true) {
+            if (!pg.locked) askForScreenLock()
+            else app.model.setPageFlags(page, locked = false)
+            return
+        }
+        if (!pg.locked) app.model.setPageFlags(page, locked = true)
+        else verifyPages { app.model.setPageFlags(page, locked = false) }
+    }
+
+    /** A11 LockUtil.showDialog (change_pwd_title / btn_setting): the screen lock settings. */
+    private fun askForScreenLock() {
+        org.smartiscan.ui.app.AlertDialog.Builder(this)
+            .setTitle(R.string.lock_page_title)
+            .setMessage(R.string.lock_page_need_screen_lock)
+            .setNegativeButton(R.string.cancel, null)
+            .setPositiveButton(R.string.lock_page_settings) { _, _ ->
+                try {
+                    startActivity(android.content.Intent(android.app.admin.DevicePolicyManager.ACTION_SET_NEW_PASSWORD))
+                } catch (e: android.content.ActivityNotFoundException) {
+                    android.util.Log.w(TAG, "no screen lock settings", e)
+                }
+            }
+            .show()
+    }
+
+    /** Runs [then] after the user proved the screen lock (biometric or credential), at most once per screen-off. */
+    private fun verifyPages(then: () -> Unit) {
+        if (pagesVerified) { then(); return }
+        val prompt = android.hardware.biometrics.BiometricPrompt.Builder(this)
+            .setTitle(getString(R.string.lock_page_verify))
+            .setAllowedAuthenticators(android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_STRONG or
+                android.hardware.biometrics.BiometricManager.Authenticators.DEVICE_CREDENTIAL)
+            .build()
+        prompt.authenticate(android.os.CancellationSignal(), mainExecutor,
+            object : android.hardware.biometrics.BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(result: android.hardware.biometrics.BiometricPrompt.AuthenticationResult) {
+                    pagesVerified = true
+                    then()
+                }
+            })
+    }
+
+    private fun modelPage(desk: Int): Int = deskPages.getOrElse(desk) { desk }
+
     private fun bind() {
         val s = snapshot ?: return
         val sp = spec ?: return relayout()
         val scale = Design.scale(this)
-        while (workspace.childCount < s.cells.size) workspace.addView(PageView(this, painter, skin))
-        while (workspace.childCount > s.cells.size) workspace.removeViewAt(workspace.childCount - 1)
+        deskPages = s.cells.indices.filter { i -> s.pages.getOrNull(i)?.let { !it.hidden && !it.locked } ?: true }.toIntArray()
+        while (workspace.childCount < deskPages.size) workspace.addView(PageView(this, painter, skin))
+        while (workspace.childCount > deskPages.size) workspace.removeViewAt(workspace.childCount - 1)
         workspace.pages.forEachIndexed { i, p ->
             p.spec = sp; p.scale = scale; p.transparent = transparent
-            p.cells = s.cells[i]
+            p.cells = s.cells[deskPages[i]]
             p.invalidate()
         }
-        if (workspace.currentPage >= s.cells.size) workspace.setPage(s.cells.size - 1)
+        if (workspace.currentPage >= deskPages.size) workspace.setPage(deskPages.size - 1)
         dock.items = s.dock
         dock.invalidate()
-        dots.count = s.cells.size
+        dots.count = deskPages.size
         dots.visibility = if (transparent && !inOverview) View.VISIBLE else View.INVISIBLE
         folderView.folder?.let { open -> (s.cells.flatten() + s.dock).firstOrNull { it?.id == open.id }.let { f -> if (f is Item.Folder) folderView.folder = f else closeFolder() } }
         overviewView.pages = s.pages
@@ -770,10 +894,13 @@ class Launcher : Activity() {
 
 
     companion object {
+        private const val TAG = "SmtLauncher"
         /** Page dots centre below the top of the dock, design px (A11 measured). */
         const val DOTS_BELOW_DOCK_TOP = 33f
         /** Lift animation, ms. TODO(verify) A11 frames. */
         const val LIFT_MS = 200L
+        /** A11 FloatPageNode open/close, ms. */
+        const val FLOAT_MS = 500L
         /** Side strip that turns the page while dragging, design px, and the hold time. */
         const val EDGE = 60f
         const val EDGE_HOLD_MS = 600L

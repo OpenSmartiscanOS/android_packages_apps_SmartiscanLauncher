@@ -152,11 +152,15 @@ class WorkspaceModel(private val context: Context) {
         publish()
     }
 
-    /** Page flags (A11 edit mode: the eye hides a page, the lock locks it). */
+    /**
+     * Page flags (A11 edit mode: the eye hides a page, the lock locks it). A11 keeps one page state
+     * (0 open, 1 hidden, 2 locked): setting one clears the other. Empty pages stay open (A11 Page.w0).
+     */
     fun setPageFlags(page: Int, hidden: Boolean? = null, locked: Boolean? = null) = worker.post {
         val p = pages.getOrNull(page) ?: return@post
-        hidden?.let { p.hidden = it }
-        locked?.let { p.locked = it }
+        if (cells.getOrNull(page)?.all { it == null } != false && (hidden == true || locked == true)) return@post
+        hidden?.let { p.hidden = it; if (it) p.locked = false }
+        locked?.let { p.locked = it; if (it) p.hidden = false }
         saveAll()
         publish()
     }
@@ -198,9 +202,10 @@ class WorkspaceModel(private val context: Context) {
 
     /** Sorts the desktop items (not the dock) with [order] (A11 edit mode sort), pages in order. */
     fun sortDesktop(order: Comparator<Item>) = worker.post {
-        val all = desktopItemsInOrder().sortedWith(order)
-        for (page in cells) java.util.Arrays.fill(page, null)
-        flow(all)
+        // A11 HandleIconSort leaves hidden and locked pages alone
+        val all = cells.withIndex().filter { (i, _) -> isOpen(i) }.flatMap { it.value.filterNotNull() }.sortedWith(order)
+        for ((i, page) in cells.withIndex()) if (isOpen(i)) java.util.Arrays.fill(page, null)
+        flow(all, openOnly = true)
         saveAll()
         publish()
     }
@@ -232,7 +237,7 @@ class WorkspaceModel(private val context: Context) {
     /** Drops empty pages at the end, keeping at least one. */
     fun trimPages() = worker.post {
         var changed = false
-        while (cells.size > 1 && cells.last().all { it == null }) {
+        while (cells.size > 1 && cells.last().all { it == null } && cells.indices.count { isOpen(it) } > 1) {
             cells.removeAt(cells.size - 1)
             pages.removeAt(pages.size - 1)
             changed = true
@@ -397,13 +402,14 @@ class WorkspaceModel(private val context: Context) {
         return arrayOfNulls<Item>(grid.cells).also { cells.add(it) }
     }
 
-    /** Lays [items] out from the first page, filling pages in order. */
-    private fun flow(items: List<Item>) {
+    /** Lays [items] out from the first page, filling pages in order ([openOnly]: skipping hidden and locked pages). */
+    private fun flow(items: List<Item>, openOnly: Boolean = false) {
         var p = -1
         var slot = grid.cells
         for (item in items) {
             if (slot >= grid.cells) {
                 p++
+                while (openOnly && p < cells.size && !isOpen(p)) p++
                 if (p >= cells.size) addPage()
                 slot = 0
             }
@@ -414,17 +420,20 @@ class WorkspaceModel(private val context: Context) {
         }
     }
 
-    /** First free cell after the last used one (A11 puts new apps at the end). */
+    /**
+     * First free cell after the last used one of the open pages (A11 puts new apps at the end, never
+     * on a hidden or locked page).
+     */
     private fun append(item: Item) {
-        var lastPage = cells.indexOfLast { page -> page.any { it != null } }
-        if (lastPage < 0) lastPage = 0
         if (cells.isEmpty()) addPage()
-        val page = cells[lastPage]
-        val last = page.indexOfLast { it != null }
-        val (p, c) = if (last + 1 < grid.cells) lastPage to last + 1 else {
-            if (lastPage + 1 >= cells.size) addPage()
-            lastPage + 1 to 0
+        var lastPage = cells.indices.lastOrNull { i -> isOpen(i) && cells[i].any { it != null } } ?: 0
+        var c = cells[lastPage].indexOfLast { it != null } + 1
+        while (c >= grid.cells || !isOpen(lastPage)) {
+            lastPage++
+            if (lastPage >= cells.size) addPage()
+            c = cells[lastPage].indexOfFirst { it == null }.let { if (it < 0) grid.cells else it }
         }
+        val p = lastPage
         item.container = Container.DESKTOP
         item.page = p
         item.cell = c
@@ -530,12 +539,19 @@ class WorkspaceModel(private val context: Context) {
         for ((p, page) in cells.withIndex()) {
             val list = page.filterNotNull()
             for (i in page.indices) page[i] = list.getOrNull(i)?.also { it.page = p; it.cell = i; it.container = Container.DESKTOP }
+            // A11 Page.w0: a page that became empty is open again
+            if (list.isEmpty()) pages.getOrNull(p)?.let { it.hidden = false; it.locked = false }
         }
     }
+
+    /** Neither hidden nor locked. */
+    private fun isOpen(page: Int): Boolean = pages.getOrNull(page)?.let { !it.hidden && !it.locked } ?: true
 
     private fun publish() {
         dropEmptyFolders()
         compactPages()
+        // the desktop shows only open pages: keep one (TODO(verify) A11 with every page hidden or locked)
+        if (cells.indices.none { isOpen(it) }) addPage()
         val s = Snapshot(
             grid, dockSlots, pages.map { it.copy() },
             cells.map { page -> page.map { copy(it) } }, dock.map { copy(it) },

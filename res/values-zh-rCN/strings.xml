@@ -21,4 +21,9 @@
     <string name="folder_name">文件夹</string>
     <string name="multi_uninstall_message">是否删除选中的应用？</string>
     <string name="folder_title_dialog">命名文件夹标题</string>
+    <!-- locked pages (A11 change_pwd_title / btn_setting; the message is ours: the screen lock replaces the privacy password) -->
+    <string name="lock_page_title">提示</string>
+    <string name="lock_page_need_screen_lock">加密板块使用锁屏密码，请先设置锁屏密码。之后用指纹或锁屏密码打开加密板块。</string>
+    <string name="lock_page_settings">去设置</string>
+    <string name="lock_page_verify">解锁加密板块</string>
 </resources>

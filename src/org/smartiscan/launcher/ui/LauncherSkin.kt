@@ -19,6 +19,16 @@ class LauncherSkin(private val ctx: Context) {
     /** Cell texture of cell [index] on a page: A11 back((row*cols+col) % N + 1). */
     fun cellTexture(index: Int, grid: GridMode): Drawable? = grid("back${index % grid.cells + 1}", grid)
 
+    private val framesCache = HashMap<String, List<Drawable>>()
+    private var framesGeneration = -1L
+
+    /** Frames of a per grid frame animation (launcher.eye_anim / lock_anim), decoded once per theme. */
+    fun frames(name: String, grid: GridMode): List<Drawable> {
+        val gen = tm.current?.generation ?: 0
+        if (gen != framesGeneration) { framesCache.clear(); framesGeneration = gen }
+        return framesCache.getOrPut("$name|${grid.cells}") { tm.getFrames("launcher.$name", grid.cells) }
+    }
+
     fun tex(name: String): Drawable? = tm.getDrawable("launcher.tex.$name")
 
     /** A launcher resource outside the textures (launcher.<name>). */

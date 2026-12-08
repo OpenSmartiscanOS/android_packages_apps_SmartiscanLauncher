@@ -8,6 +8,7 @@ import android.text.TextPaint
 import android.text.TextUtils
 import android.view.MotionEvent
 import android.view.View
+import kotlin.math.roundToInt
 import org.smartiscan.launcher.layout.GridMode
 import org.smartiscan.launcher.layout.LayoutSpec
 import org.smartiscan.launcher.layout.Overview
@@ -19,9 +20,22 @@ import org.smartiscan.launcher.model.Page
  * Each page: the title bar (launcher.title, page_title_height, the title text left at
  * page_title_name_spacing_left, the edit pencil launcher.edit_icon at the right) over the page body
  * with the cells (the single page drawing scaled by overview cell / page cell, no names).
- * TODO(verify): the page body of A11 (blurred background under launcher.page_mask), the zoom animation.
+ * Hidden and locked pages (A11 Page 1/2) are covered by launcher.eye_cover / lock_cover; in edit mode the
+ * eye and the lock (A11 PageTitleView) play their 16 frames (launcher.eye_anim / lock_anim, one per 60 Hz
+ * tick, backwards when cleared) while the cover slides down over the page body (0.3 s, Cubic.OUT, from
+ * one page height above, ending 2 px low; clipped to the body) and the other icon fades to 0.2.
+ * Gaussian themes fade the icons of a hidden page to 0.1.
+ * TODO(verify): the page body of A11 (blurred background under launcher.page_mask), the zoom animation;
+ * the cover colour of gaussian themes (A11 sEyeCoverPageColor, lock cover over the blurred background).
  */
 private const val UNSELECTED_ALPHA = 140
+/** A11 PageTitleView: the eye/lock frames advance one per engine tick (60 Hz), 16 frames. */
+private const val FRAMES_MS = 16 * 1000L / 60
+/** A11 Page cover slide and icon fade: 0.3 s. */
+private const val FADE_MS = 300L
+/** A11 C1081o: 0.5 s, the dim layer floatPage/dark80 (black 0.8) at alpha 0.7. */
+private const val FLOAT_MS = 500L
+private const val FLOAT_DIM = 0.8f * 0.7f
 
 class OverviewView(context: Context, private val painter: CellPainter, private val skin: LauncherSkin) : View(context) {
     interface Callbacks {
@@ -33,6 +47,8 @@ class OverviewView(context: Context, private val painter: CellPainter, private v
         fun onLockTap(page: Int) {}
         /** Edit mode: long press on an icon; true if a drag starts. */
         fun onIconLongPress(page: Int, cell: Int, x: Float, y: Float): Boolean = false
+        /** An app of the floating page tapped. */
+        fun onFloatItemTap(page: Int, cell: Int) {}
     }
 
     /** A11 edit mode (the gear of the overview): eye and lock per page, selection, faded icons. */
@@ -48,6 +64,8 @@ class OverviewView(context: Context, private val painter: CellPainter, private v
         set(v) { field = v; invalidate() }
 
     var callbacks: Callbacks? = null
+    /** For the lock cover of gaussian themes. */
+    var backdrop: Backdrop? = null
     var spec: LayoutSpec? = null
     var pageSpec: LayoutSpec? = null
     var overview = Overview.O80
@@ -55,6 +73,61 @@ class OverviewView(context: Context, private val painter: CellPainter, private v
     var transparent = false
     var grid = GridMode.G20
     var pages: List<Page> = emptyList()
+        set(v) {
+            val old = field
+            field = v
+            if (isShown) {
+                val now = android.os.SystemClock.uptimeMillis()
+                for (i in v.indices) {
+                    val o = old.getOrNull(i) ?: continue
+                    if (o.hidden != v[i].hidden || o.locked != v[i].locked) {
+                        // a running transition continues from where it is
+                        trans[i] = Trans(hiddenAt(i, now, o), lockedAt(i, now, o), now)
+                    }
+                }
+            }
+            invalidate()
+        }
+
+    /** A page state change in progress: the amounts (0 open .. 1 hidden/locked) it started from. */
+    private class Trans(val hidden: Float, val locked: Float, val start: Long)
+    private val trans = HashMap<Int, Trans>()
+
+    private fun cubicOut(t: Float): Float { val f = t - 1f; return f * f * f + 1f }
+
+    /** Linear amount for the frames (16 frames at 60 Hz). */
+    private fun amount(from: Float, to: Boolean, start: Long, now: Long, dur: Long, eased: Boolean): Float {
+        val target = if (to) 1f else 0f
+        val t = ((now - start).toFloat() / dur).coerceIn(0f, 1f)
+        val k = if (eased) cubicOut(t) else t
+        return from + (target - from) * k
+    }
+
+    private fun hiddenAt(p: Int, now: Long, page: Page? = pages.getOrNull(p), eased: Boolean = true): Float {
+        val to = page?.hidden == true
+        val t = trans[p] ?: return if (to) 1f else 0f
+        return amount(t.hidden, to, t.start, now, if (eased) FADE_MS else FRAMES_MS, eased)
+    }
+
+    private fun lockedAt(p: Int, now: Long, page: Page? = pages.getOrNull(p), eased: Boolean = true): Float {
+        val to = page?.locked == true
+        val t = trans[p] ?: return if (to) 1f else 0f
+        return amount(t.locked, to, t.start, now, if (eased) FADE_MS else FRAMES_MS, eased)
+    }
+
+    /** Frame [a] (0..1) of a frame animation, or the static open/close texture. */
+    private fun frame(anim: String, open: String, close: String, a: Float): android.graphics.drawable.Drawable? {
+        val f = skin.frames(anim, grid)
+        if (f.isEmpty()) return skin.grid(if (a >= 0.5f) close else open, grid)
+        return f[(a * (f.size - 1)).roundToInt().coerceIn(0, f.size - 1)]
+    }
+
+    private fun drawFaded(canvas: Canvas, d: android.graphics.drawable.Drawable?, l: Float, t: Float, r: Float, b: Float, alpha: Float) {
+        d ?: return
+        d.alpha = (alpha * 255).roundToInt().coerceIn(0, 255)
+        painter.drawTexture(canvas, d, l, t, r, b)
+        d.alpha = 255
+    }
     var cells: List<List<Item?>> = emptyList()
     /** First page shown (screens of pageRows x pageCols). */
     var firstPage = 0
@@ -85,8 +158,90 @@ class OverviewView(context: Context, private val painter: CellPainter, private v
         titlePaint.textSize = s.f("text_font_size") * scale
         titlePaint.color = skin.color("page_title_text_color", 0xFFFFFFFF.toInt())
         titlePaint.typeface = skin.textTypeface()
+        val now = android.os.SystemClock.uptimeMillis()
+        trans.entries.removeAll { now - it.value.start > FADE_MS }
         for (i in 0 until perScreen) {
             val p = firstPage + i
+            if (p != floatPage) drawTile(canvas, i, p, now, false)
+        }
+        if (floatPage >= 0) {
+            val k = floatAmount(now)
+            dimPaint.alpha = (255 * FLOAT_DIM * k).roundToInt()
+            canvas.drawRect(0f, 0f, width.toFloat(), height * 1.2f, dimPaint)
+            val i = floatPage - firstPage
+            val (title, body) = tile(i)
+            val cx = title.centerX()
+            val cy = (title.top + body.bottom) / 2
+            canvas.save()
+            canvas.translate(cx + (width / 2f - cx) * k, cy + (floatCenterY - cy) * k)
+            canvas.scale(1f + (floatScaleX - 1f) * k, 1f + (floatScaleY - 1f) * k)
+            canvas.translate(-cx, -cy)
+            drawTile(canvas, i, floatPage, now, true)
+            canvas.restore()
+            if (!floatOpen && now - floatStart >= FLOAT_MS) { floatPage = -1; onFloatClosed?.invoke() }
+        }
+        if (trans.isNotEmpty() || (floatPage >= 0 && now - floatStart < FLOAT_MS + 20)) postInvalidateOnAnimation()
+    }
+
+    // ------------------------------------------------------------------ floating page (A11 C1081o Float_Page_Node)
+
+    /** Hidden/locked page shown over the dimmed overview, its apps usable; -1 if none. */
+    var floatPage = -1
+        private set
+    private var floatOpen = false
+    private var floatStart = 0L
+    /** A11 float_page_{x,y}_scale_need_div_2 / 2 - 0.1 (the 81 overview scaled like 36). */
+    var floatScaleX = 1.4f
+    var floatScaleY = 1.4f
+    /** Centre of the floating page, view px (A11: the window centre). */
+    var floatCenterY = 0f
+    var onFloatClosed: (() -> Unit)? = null
+    private val dimPaint = Paint().apply { color = 0xFF000000.toInt() }
+
+    private fun cubicInOut(t: Float): Float {
+        val f = t * 2f
+        if (f < 1f) return 0.5f * f * f * f
+        val g = f - 2f
+        return (g * g * g + 2f) * 0.5f
+    }
+
+    private fun floatAmount(now: Long): Float {
+        val t = cubicInOut(((now - floatStart).toFloat() / FLOAT_MS).coerceIn(0f, 1f))
+        return if (floatOpen) t else 1f - t
+    }
+
+    /** A11 showFloatPageNode: the page tile moves to the centre and grows (0.5 s, Cubic.INOUT), the rest dims. */
+    fun openFloat(page: Int) {
+        if (page < firstPage || page >= firstPage + perScreen) return
+        floatPage = page
+        floatOpen = true
+        floatStart = android.os.SystemClock.uptimeMillis()
+        invalidate()
+    }
+
+    /** Drops a floating page at once (leaving the overview). */
+    fun dropFloat() {
+        if (floatPage < 0) return
+        floatPage = -1
+        floatOpen = false
+        invalidate()
+    }
+
+    /** A11 resetPage: back to its tile. */
+    fun closeFloat() {
+        if (floatPage < 0 || !floatOpen) return
+        val now = android.os.SystemClock.uptimeMillis()
+        // reverse from where an opening animation is
+        val done = ((now - floatStart).coerceIn(0L, FLOAT_MS))
+        floatOpen = false
+        floatStart = now - (FLOAT_MS - done)
+        invalidate()
+    }
+
+    private fun drawTile(canvas: Canvas, i: Int, p: Int, now: Long, floating: Boolean) {
+        val s = spec ?: return
+        val ps = pageSpec ?: return
+        run {
             val (title, body) = tile(i)
             painter.drawTexture(canvas, skin.grid("title", grid), title.left, title.top, title.right, title.bottom)
             pages.getOrNull(p)?.title?.takeIf { it.isNotEmpty() && !editMode }?.let { t ->
@@ -98,15 +253,19 @@ class OverviewView(context: Context, private val painter: CellPainter, private v
             }
             val ew = s.f("edit_icon_width") * scale
             val eh = s.f("edit_icon_height") * scale
-            if (editMode) {
+            if (floating) {
+                // A11 PageTitleView.g: no pencil on the floating page
+            } else if (editMode) {
                 if (p < cells.size) {
-                    val pg = pages.getOrNull(p)
                     val yw = s.f("eye_icon_width") * scale
                     val yh = s.f("eye_icon_height") * scale
-                    painter.drawTexture(canvas, skin.grid(if (pg?.hidden == true) "eye_close" else "eye_open", grid), title.left, title.centerY() - yh / 2, title.left + yw, title.centerY() + yh / 2)
+                    // the eye fades while the page is locked, the lock while it is hidden (A11 0.2)
+                    drawFaded(canvas, frame("eye_anim", "eye_open", "eye_close", hiddenAt(p, now, eased = false)),
+                        title.left, title.centerY() - yh / 2, title.left + yw, title.centerY() + yh / 2, 1f - 0.8f * lockedAt(p, now))
                     val lw = s.f("lock_icon_width") * scale
                     val lh = s.f("lock_icon_height") * scale
-                    painter.drawTexture(canvas, skin.grid(if (pg?.locked == true) "lock_close" else "lock_open", grid), title.right - lw, title.centerY() - lh / 2, title.right, title.centerY() + lh / 2)
+                    drawFaded(canvas, frame("lock_anim", "lock_open", "lock_close", lockedAt(p, now, eased = false)),
+                        title.right - lw, title.centerY() - lh / 2, title.right, title.centerY() + lh / 2, 1f - 0.8f * hiddenAt(p, now))
                 }
             } else if (p < cells.size) {
                 // A11: the pencil only on pages that exist
@@ -117,6 +276,8 @@ class OverviewView(context: Context, private val painter: CellPainter, private v
             val k = (s.cellWidth / ps.cellWidth)
             canvas.save()
             canvas.clipRect(body)
+            // TODO(verify): A11 draws the floating page of gaussian themes opaque (sampled on lightblue)
+            if (floating && skin.gaussian) canvas.drawRect(body, floatBodyPaint)
             if (transparent) canvas.drawRect(body, bodyPaint)
             val page = cells.getOrNull(p) ?: emptyList()
             for (row in 0 until ps.rows) for (col in 0 until ps.cols) {
@@ -130,7 +291,9 @@ class OverviewView(context: Context, private val painter: CellPainter, private v
                 if (item.id in lifted) continue
                 val sel = item.id in selected
                 // TODO(verify): A11 fade of the unselected icons in edit mode
-                if (editMode && !sel) canvas.saveLayerAlpha(l, t, l + w, t + h, UNSELECTED_ALPHA) else canvas.save()
+                var alpha = if (editMode && !sel) UNSELECTED_ALPHA else 255
+                if (skin.gaussian && !floating) alpha = (alpha * (1f - 0.9f * hiddenAt(p, now))).roundToInt()
+                if (alpha < 255) canvas.saveLayerAlpha(l, t, l + w, t + h, alpha) else canvas.save()
                 canvas.translate(l + w / 2, t + h / 2)
                 canvas.scale(k, s.cellHeight / ps.cellHeight)
                 val pw = ps.cellWidth * scale
@@ -147,11 +310,28 @@ class OverviewView(context: Context, private val painter: CellPainter, private v
                 }
                 canvas.restore()
             }
+            // the eye / lock cover slides down over the body
+            for ((name, a) in listOf("eye_cover" to hiddenAt(p, now), "lock_cover" to lockedAt(p, now))) {
+                if (a <= 0f || floating) continue
+                val top = body.top + 2 * scale - (1f - a) * (body.height() + 2 * scale)
+                if (name == "lock_cover" && skin.gaussian) {
+                    // A11 TwoTexDifferentTexColorMaterial: the cover over the blurred wallpaper (transparent
+                    // mode: launcher.tex.background) in window coordinates. TODO(verify) the exact blend.
+                    canvas.save()
+                    canvas.clipRect(body.left, top, body.right + scale, top + body.height())
+                    if (transparent || backdrop?.drawBlurred(canvas) != true) skin.tex("background")?.let {
+                        it.setBounds(0, 0, width, height); it.draw(canvas)
+                    }
+                    canvas.restore()
+                }
+                painter.drawTexture(canvas, skin.grid(name, grid), body.left, top, body.right + scale, top + body.height())
+            }
             canvas.restore()
         }
     }
 
     private val bodyPaint = Paint().apply { color = 0x24FFFFFF }
+    private val floatBodyPaint = Paint().apply { color = 0xFFBAC1C8.toInt() }
     private val hoverPaint = Paint().apply { color = 0x30FFFFFF }
 
     /** Page tile (index on the whole desktop) at a point, or -1. */
@@ -162,6 +342,16 @@ class OverviewView(context: Context, private val painter: CellPainter, private v
             if (x >= title.left && x <= body.right && y >= title.top && y <= body.bottom) return firstPage + i
         }
         return -1
+    }
+
+    /** Cell of the open floating page under a point (inverse of its transform), or -1. */
+    private fun floatCellAt(x: Float, y: Float): Int {
+        val (title, body) = tile(floatPage - firstPage)
+        val cx = title.centerX()
+        val cy = (title.top + body.bottom) / 2
+        val lx = cx + (x - width / 2f) / floatScaleX
+        val ly = cy + (y - floatCenterY) / floatScaleY
+        return cellAt(floatPage, lx, ly)
     }
 
     /** Cell under a point in tile of page [p], or -1. */
@@ -188,7 +378,8 @@ class OverviewView(context: Context, private val painter: CellPainter, private v
     override fun onTouchEvent(e: MotionEvent): Boolean {
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                // outside the tiles (the dock below) is not ours
+                // outside the tiles (the dock below) is not ours, except over a floating page
+                if (floatPage >= 0) return true
                 if (pageAt(e.x, e.y) < 0) return false
                 downX = e.x; downY = e.y; longPressed = false
                 postDelayed(longPress, android.view.ViewConfiguration.getLongPressTimeout().toLong())
@@ -200,6 +391,15 @@ class OverviewView(context: Context, private val painter: CellPainter, private v
         removeCallbacks(longPress)
         if (longPressed) return true
         if (spec == null) return true
+        if (floatPage >= 0) {
+            // A11 C1081o.f: a tap on an app of the floating page opens it, anywhere else closes the page
+            if (floatOpen) {
+                val c = floatCellAt(e.x, e.y)
+                val item = cells.getOrNull(floatPage)?.getOrNull(c)
+                if (c >= 0 && item != null) callbacks?.onFloatItemTap(floatPage, c) else closeFloat()
+            }
+            return true
+        }
         if (editMode) {
             val p = pageAt(e.x, e.y)
             if (p < 0 || p >= cells.size) return true
@@ -207,6 +407,9 @@ class OverviewView(context: Context, private val painter: CellPainter, private v
             when {
                 title.contains(e.x, e.y) && e.x < title.left + spec!!.f("eye_icon_width") * scale -> callbacks?.onEyeTap(p)
                 title.contains(e.x, e.y) && e.x > title.right - spec!!.f("lock_icon_width") * scale -> callbacks?.onLockTap(p)
+                // A11 Page.n in edit mode: the cover of a hidden page shows it again, of a locked page unlocks it
+                pages.getOrNull(p)?.hidden == true -> callbacks?.onEyeTap(p)
+                pages.getOrNull(p)?.locked == true -> callbacks?.onLockTap(p)
                 else -> cellAt(p, e.x, e.y).takeIf { it >= 0 }?.let { callbacks?.onIconTap(p, it) }
             }
             return true
