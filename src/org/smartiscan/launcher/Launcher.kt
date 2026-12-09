@@ -33,6 +33,8 @@ class Launcher : Activity() {
     private lateinit var skin: LauncherSkin
     private lateinit var painter: CellPainter
     private lateinit var root: FrameLayout
+    /** P1.2: picture of the desktop for the Smartisan recents. */
+    private val homeSnapshot = org.smartiscan.launcher.recents.HomeSnapshot(this)
     private lateinit var backdrop: Backdrop
     private lateinit var workspace: Workspace
     private lateinit var dock: DockView
@@ -76,7 +78,10 @@ class Launcher : Activity() {
         if (gridChanged) relayout() else bind()
     }
     private val wallpaperReceiver = object : android.content.BroadcastReceiver() {
-        override fun onReceive(c: android.content.Context, i: android.content.Intent) = backdrop.onWallpaperChanged()
+        override fun onReceive(c: android.content.Context, i: android.content.Intent) {
+            backdrop.onWallpaperChanged()
+            homeSnapshot.onWallpaperChanged()
+        }
     }
     private val themeListener = ThemeManager.ThemeListener { _: ThemeInfo -> onThemeChanged() }
 
@@ -231,6 +236,7 @@ class Launcher : Activity() {
             true
         }
         setContentView(root)
+        homeSnapshot.onCreate()
         ThemeManager.from(this).addListener(mainExecutor, themeListener)
         registerReceiver(wallpaperReceiver, android.content.IntentFilter(android.content.Intent.ACTION_WALLPAPER_CHANGED), RECEIVER_EXPORTED)
         // protected broadcast, only the system sends it
@@ -259,6 +265,12 @@ class Launcher : Activity() {
             relayout()
         }
         app.model.start(grid, dockSlots(grid))
+        homeSnapshot.onResume()
+    }
+
+    override fun onPause() {
+        super.onPause()
+        homeSnapshot.onPause()
     }
 
     override fun onUserLeaveHint() {
@@ -282,6 +294,7 @@ class Launcher : Activity() {
     }
 
     override fun onDestroy() {
+        homeSnapshot.onDestroy()
         app.model.removeListener(listener)
         ThemeManager.from(this).removeListener(themeListener)
         unregisterReceiver(wallpaperReceiver)

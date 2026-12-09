@@ -77,6 +77,12 @@
             android:launchMode="singleTop"
             android:screenOrientation="portrait"
             android:theme="@android:style/Theme.DeviceDefault.Light.NoActionBar" />
+        <!-- P1.2: picture of the desktop for the Smartisan recents (Launcher3), system recents only -->
+        <provider
+            android:name=".recents.HomeSnapshotProvider"
+            android:authorities="org.smartiscan.launcher.homesnapshot"
+            android:exported="true"
+            android:readPermission="org.smartiscan.permission.HOME_SNAPSHOT" />
         <!-- THEME-SPEC 6: sounds of the current theme for RingtoneManager, read-only, every app plays ringtones -->
         <provider
             android:name=".theme.ThemeSoundProvider"
