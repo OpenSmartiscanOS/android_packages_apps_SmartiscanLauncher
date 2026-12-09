@@ -23,6 +23,20 @@ class PageView(context: Context, private val painter: CellPainter, private val s
     private val shadowPaint = android.graphics.Paint()
     private val edges = FloatArray(4)
 
+    /** App whose window is flying home into its icon (gesture navigation contract): its icon is not drawn. */
+    var landing: Item? = null
+        set(v) { field = v; invalidate() }
+
+    /** Icon square of the item in [cell], view px. */
+    fun iconRect(cell: Int): android.graphics.RectF? {
+        val s = spec ?: return null
+        val item = cells.getOrNull(cell) ?: return null
+        val col = cell % s.cols
+        val row = cell / s.cols
+        return painter.iconRect(item, s.cellLeft(col) * scale, s.cellTop(row) * scale, s.cellWidth * scale,
+            s.cellHeight * scale, s, scale, transparent)
+    }
+
     var cells: List<Item?> = emptyList()
         set(v) {
             field = v
@@ -68,7 +82,7 @@ class PageView(context: Context, private val painter: CellPainter, private val s
                 if (fx != null) { canvas.restore(); canvas.restore() }
                 continue
             }
-            cells.getOrNull(i)?.let { painter.drawItem(canvas, it, l, t, w, h, s, scale, transparent) }
+            cells.getOrNull(i)?.let { painter.drawItem(canvas, it, l, t, w, h, s, scale, transparent, hideIcon = it === landing) }
             if (fx != null) { canvas.restore(); canvas.restore() }
         }
         if ((fx != null && !fx.done(now)) || painter.calendar.flipping(now)) postInvalidateOnAnimation()

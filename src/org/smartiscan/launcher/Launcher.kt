@@ -35,6 +35,35 @@ class Launcher : Activity() {
     private lateinit var root: FrameLayout
     /** P1.2: picture of the desktop for the Smartisan recents. */
     private val homeSnapshot = org.smartiscan.launcher.recents.HomeSnapshot(this)
+    /** P1.2: swipe home from an app, the window flies into its icon (gesture navigation contract). */
+    private val homeContract = org.smartiscan.launcher.recents.HomeGestureContract { findIconOnScreen(it) }
+
+    /** The app's icon on the shown page or in the dock, in screen px (exact component first, then package). */
+    private fun findIconOnScreen(component: android.content.ComponentName): org.smartiscan.launcher.recents.HomeGestureContract.Target? {
+        if (!::workspace.isInitialized || inEdit || inOverview) return null
+        fun matches(i: Item?, exact: Boolean) = i is Item.App &&
+            (if (exact) i.component == component else i.component.packageName == component.packageName)
+        val loc = IntArray(2)
+        workspace.pages.getOrNull(workspace.currentPage)?.let { page ->
+            for (exact in listOf(true, false)) {
+                val cell = page.cells.indexOfFirst { matches(it, exact) }
+                if (cell < 0) continue
+                val r = page.iconRect(cell) ?: continue
+                page.getLocationOnScreen(loc)
+                r.offset(loc[0].toFloat(), loc[1].toFloat())
+                val item = page.cells[cell]
+                return org.smartiscan.launcher.recents.HomeGestureContract.Target(r, { page.landing = item }, { page.landing = null })
+            }
+        }
+        for (exact in listOf(true, false)) {
+            val item = dock.items.firstOrNull { matches(it, exact) } ?: continue
+            val r = dock.iconRect(item) ?: continue
+            dock.getLocationOnScreen(loc)
+            r.offset(loc[0].toFloat(), loc[1].toFloat())
+            return org.smartiscan.launcher.recents.HomeGestureContract.Target(r, { dock.landing = item }, { dock.landing = null })
+        }
+        return null
+    }
     private lateinit var backdrop: Backdrop
     private lateinit var workspace: Workspace
     private lateinit var dock: DockView
@@ -237,6 +266,9 @@ class Launcher : Activity() {
         }
         setContentView(root)
         homeSnapshot.onCreate()
+        org.smartiscan.launcher.recents.HomeSnapshotProvider.iconFinder = { pkg ->
+            findIconOnScreen(android.content.ComponentName(pkg, ""))?.rect
+        }
         ThemeManager.from(this).addListener(mainExecutor, themeListener)
         registerReceiver(wallpaperReceiver, android.content.IntentFilter(android.content.Intent.ACTION_WALLPAPER_CHANGED), RECEIVER_EXPORTED)
         // protected broadcast, only the system sends it
@@ -295,6 +327,7 @@ class Launcher : Activity() {
 
     override fun onDestroy() {
         homeSnapshot.onDestroy()
+        org.smartiscan.launcher.recents.HomeSnapshotProvider.iconFinder = null
         app.model.removeListener(listener)
         ThemeManager.from(this).removeListener(themeListener)
         unregisterReceiver(wallpaperReceiver)
@@ -321,6 +354,7 @@ class Launcher : Activity() {
 
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
+        homeContract.onHomeIntent(intent)
         // the theme picker comes back here to finish the switch on the desktop (A11 ThemeChangeHandler)
         if (org.smartiscan.launcher.theme.ThemeSwitch.onHome(this, root)) {
             if (inEdit) leaveEdit()

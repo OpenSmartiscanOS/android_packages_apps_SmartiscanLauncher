@@ -46,16 +46,32 @@ class CellPainter(private val ctx: Context, private val skin: LauncherSkin, val 
     }
 
     /** [l],[t],[w],[h]: the cell in px. [showName]: A11 SHOW_APP_NAME. */
+    /**
+     * Where [drawItem] puts the icon square of [item] in the cell (l, t, w, h): the bitmap is centred and lifted by
+     * icon_offset_y; the square sits centred in it horizontally and a quarter of the shadow margin from its top
+     * (IconFactory.withShadow). Null if the item has no icon.
+     */
+    fun iconRect(item: Item, l: Float, t: Float, w: Float, h: Float, spec: LayoutSpec, scale: Float,
+        transparent: Boolean, showName: Boolean = true): android.graphics.RectF? {
+        val bmp = iconOf(item, spec, scale, transparent) ?: return null
+        val offset = spec.f(if (showName) "icon_offset_y" else "icon_offset_y_without_app_name") * scale
+        val bl = l + w / 2f - bmp.width / 2f
+        val bt = t + h / 2f - offset - bmp.height / 2f
+        val icon = spec.f("icon_size_origin") * scale
+        val margin = (bmp.width - icon) / 2f
+        return android.graphics.RectF(bl + margin, bt + margin / 2f, bl + margin + icon, bt + margin / 2f + icon)
+    }
+
     fun drawItem(
         c: Canvas, item: Item, l: Float, t: Float, w: Float, h: Float,
         spec: LayoutSpec, scale: Float, transparent: Boolean, showName: Boolean = true, dark: Boolean = false,
-        inFolder: Boolean = false,
+        inFolder: Boolean = false, hideIcon: Boolean = false,
     ) {
         val text = if (inFolder) folderText else if (dark) darkText else text
         val cx = l + w / 2f
         val cy = t + h / 2f
         val offset = spec.f(if (showName) "icon_offset_y" else "icon_offset_y_without_app_name") * scale
-        val bmp = iconOf(item, spec, scale, transparent)
+        val bmp = if (hideIcon) null else iconOf(item, spec, scale, transparent)
         if (bmp != null) {
             val bl = cx - bmp.width / 2f
             val bt = cy - offset - bmp.height / 2f

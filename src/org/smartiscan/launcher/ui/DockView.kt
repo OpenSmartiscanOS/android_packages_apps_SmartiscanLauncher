@@ -28,6 +28,20 @@ class DockView(context: Context, private val painter: CellPainter, private val s
         set(v) { field = v; invalidate() }
     var hidden: Item? = null
         set(v) { field = v; invalidate() }
+    /** App whose window is flying home into its icon (gesture navigation contract): its icon is not drawn. */
+    var landing: Item? = null
+        set(v) { field = v; invalidate() }
+
+    /** Icon square of [item] in the dock (not while dragging or in the overview), view px. */
+    fun iconRect(item: Item): android.graphics.RectF? {
+        val s = spec ?: return null
+        if (gear || dragMode) return null
+        val list = shown
+        val i = list.indexOf(item).takeIf { it >= 0 } ?: return null
+        val n = list.size
+        val dy = -s.f("dock_cells_offset_y") * scale
+        return painter.iconRect(item, slotLeft(i, n), dy, slotWidth(n), height.toFloat(), s, scale, transparent)
+    }
     /** The desktop spec, for the icons of the overview dock (drawn at the overview / page cell ratio). */
     var pageSpec: LayoutSpec? = null
     /** Page overview: the settings gear takes the first slot, names hidden (A11 板块视图 dock). */
@@ -88,7 +102,8 @@ class DockView(context: Context, private val painter: CellPainter, private val s
                 painter.drawItem(canvas, item, -pw / 2, -ph / 2, pw, ph, ps, scale, transparent, showName = false)
                 canvas.restore()
             } else {
-                painter.drawItem(canvas, item, slotLeft(i, n), dy, w, height.toFloat(), s, scale, transparent, showName = !dragMode)
+                painter.drawItem(canvas, item, slotLeft(i, n), dy, w, height.toFloat(), s, scale, transparent,
+                    showName = !dragMode, hideIcon = item === landing)
             }
         }
     }
