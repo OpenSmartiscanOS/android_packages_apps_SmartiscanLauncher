@@ -6,6 +6,10 @@
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+    <!-- theme picker (P1.1b): switch themes, set the theme's wallpaper and default sounds -->
+    <uses-permission android:name="org.smartiscan.permission.MANAGE_THEME" />
+    <uses-permission android:name="android.permission.SET_WALLPAPER" />
+    <uses-permission android:name="android.permission.WRITE_SETTINGS" />
     <uses-permission android:name="android.permission.DELETE_PACKAGES" />
     <!-- edit mode: sort by usage count -->
     <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" />
@@ -56,5 +60,27 @@
 
         <uses-library android:name="org.smartiscan.ui" />
         <uses-library android:name="org.smartiscan.sdk" />
+        <!-- A11 com.smartisanos.launcher.theme.ThemeChooserActivity / ThemeItemActivity (task affinity of the
+             settings, started from there in P3.2); exported like A11, it only lets the user pick a theme -->
+        <activity
+            android:name=".theme.ThemeChooserActivity"
+            android:exported="true"
+            android:label="@string/theme_title"
+            android:taskAffinity="com.android.settings"
+            android:launchMode="singleTop"
+            android:screenOrientation="portrait"
+            android:theme="@android:style/Theme.DeviceDefault.Light.NoActionBar" />
+        <activity
+            android:name=".theme.ThemeItemActivity"
+            android:exported="false"
+            android:taskAffinity="com.android.settings"
+            android:launchMode="singleTop"
+            android:screenOrientation="portrait"
+            android:theme="@android:style/Theme.DeviceDefault.Light.NoActionBar" />
+        <!-- THEME-SPEC 6: sounds of the current theme for RingtoneManager, read-only, every app plays ringtones -->
+        <provider
+            android:name=".theme.ThemeSoundProvider"
+            android:authorities="org.smartiscan.theme"
+            android:exported="true" />
     </application>
 </manifest>

@@ -16,6 +16,9 @@ object LauncherSettings {
     const val OVERVIEW = "smartiscan_launcher_overview"
     /** 1: transparent cells, no textures (A11 launcher_grid_theme). */
     const val TRANSPARENT = "smartiscan_launcher_transparent"
+
+    /** Current launcher theme id (A11 Settings.Global launcher_theme), written by the theme picker; DEFAULTS.md. */
+    const val THEME = "smartiscan_launcher_theme"
     /** Debug: lay out as if the status bar were this many px high (A11 comparisons). 0: real height. */
     const val DEBUG_STATUS_BAR = "smartiscan_launcher_debug_status_bar"
 

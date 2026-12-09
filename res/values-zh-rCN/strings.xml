@@ -31,4 +31,14 @@
     <!-- A11 PinShortcutUtil: uninstall_app_dialog_title / pin_shortcut_message -->
     <string name="pin_shortcut_title">提示</string>
     <string name="pin_shortcut_message">是否允许“%1$s”发送快捷方式“%2$s”至桌面？</string>
+    <!-- theme picker (A11 theme_title_bar_text, title_local_themes, current_theme_tag, theme_title_bar_btn_setup;
+         the wallpaper question is ours: THEME-SPEC 6, option B) -->
+    <string name="theme_title">桌面主题</string>
+    <string name="theme_local">本地主题</string>
+    <string name="theme_current">当前</string>
+    <string name="theme_apply">设定</string>
+    <string name="theme_wallpaper_title">提示</string>
+    <string name="theme_wallpaper_message">是否同时使用“%1$s”的壁纸？</string>
+    <string name="theme_wallpaper_keep">保留壁纸</string>
+    <string name="theme_wallpaper_change">更换壁纸</string>
 </resources>

@@ -249,6 +249,7 @@ class Launcher : Activity() {
     override fun onResume() {
         super.onResume()
         homeOnTop = true
+        org.smartiscan.launcher.theme.ThemeSwitch.onHome(this, root)
         // A11 CalendarView.f: a date change while away shows without the flip
         onDateChanged(false)
         val grid = LauncherSettings.grid(contentResolver)
@@ -307,6 +308,12 @@ class Launcher : Activity() {
 
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
+        // the theme picker comes back here to finish the switch on the desktop (A11 ThemeChangeHandler)
+        if (org.smartiscan.launcher.theme.ThemeSwitch.onHome(this, root)) {
+            if (inEdit) leaveEdit()
+            if (inOverview) exitOverview(modelPage(workspace.currentPage))
+            return
+        }
         // HOME while the overview is open goes back to the desktop
         closeFolder()
         if (inEdit) leaveEdit()

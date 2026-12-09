@@ -31,4 +31,14 @@
     <!-- A11 PinShortcutUtil: uninstall_app_dialog_title / pin_shortcut_message -->
     <string name="pin_shortcut_title">Notice</string>
     <string name="pin_shortcut_message">Do you want to allow %1$s to pin %2$s to the Launcher?</string>
+    <!-- theme picker (A11 theme_title_bar_text, title_local_themes, current_theme_tag, theme_title_bar_btn_setup;
+         the wallpaper question is ours: THEME-SPEC 6, option B) -->
+    <string name="theme_title">Themes</string>
+    <string name="theme_local">Local Themes</string>
+    <string name="theme_current">Current</string>
+    <string name="theme_apply">Apply</string>
+    <string name="theme_wallpaper_title">Notice</string>
+    <string name="theme_wallpaper_message">Use the wallpaper of “%1$s” too?</string>
+    <string name="theme_wallpaper_keep">Keep wallpaper</string>
+    <string name="theme_wallpaper_change">Change wallpaper</string>
 </resources>
