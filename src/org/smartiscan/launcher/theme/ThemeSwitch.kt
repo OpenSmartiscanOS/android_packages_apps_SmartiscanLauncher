@@ -200,22 +200,43 @@ object ThemeSwitch {
         }
     }
 
-    /** system.seed_color into the A16 Monet setting (theme_customization_overlay_packages, no RRO). */
+    /**
+     * system.seed_color into the A16 Monet setting (theme_customization_overlay_packages, no RRO). As with the
+     * sounds, the user's palette is kept (smartiscan_theme_palette_prev, the whole setting) before a theme colours
+     * the system, and put back when a later theme has no seed (user 2026-12-09). The palette counts as the theme's
+     * while the setting still carries the seed we wrote (smartiscan_theme_palette_applied); if the user picked
+     * another palette since, that one is theirs and is left alone.
+     */
     private fun seedColor(ctx: Context, tm: ThemeManager) {
-        val seed = tm.getColor("system.seed_color", 0)
-        if (seed == 0) return
         val cr = ctx.contentResolver
-        val json = try {
-            JSONObject(Settings.Secure.getString(cr, SEED_SETTING) ?: "{}")
-        } catch (e: Exception) {
-            JSONObject()
+        val seed = tm.getColor("system.seed_color", 0)
+        val nowStr = Settings.Secure.getString(cr, SEED_SETTING)
+        val now = try { JSONObject(nowStr ?: "{}") } catch (e: Exception) { JSONObject() }
+        val applied = Settings.Secure.getString(cr, PALETTE_APPLIED)?.takeIf { it.isNotEmpty() }
+        val isOurs = applied != null && now.optString(KEY_SOURCE) == "preset" && now.optString(KEY_PALETTE).equals(applied, true)
+        if (seed != 0) {
+            if (!isOurs) Settings.Secure.putString(cr, PALETTE_PREV, nowStr ?: "")
+            val hex = String.format("%08X", seed)
+            now.put(KEY_PALETTE, hex)
+            now.put(KEY_SOURCE, "preset")
+            now.remove("android.theme.customization.color_index")
+            now.put(KEY_TIME, System.currentTimeMillis())
+            Settings.Secure.putString(cr, PALETTE_APPLIED, hex)
+            Settings.Secure.putString(cr, SEED_SETTING, now.toString())
+        } else if (isOurs) {
+            // back to what the user had; nothing kept = the A16 default (colours from the wallpaper)
+            val prev = Settings.Secure.getString(cr, PALETTE_PREV)
+            val back = try { JSONObject(prev?.takeIf { it.isNotEmpty() } ?: "{}") } catch (e: Exception) { JSONObject() }
+            back.put(KEY_TIME, System.currentTimeMillis())
+            Settings.Secure.putString(cr, PALETTE_APPLIED, "")
+            Settings.Secure.putString(cr, SEED_SETTING, back.toString())
         }
-        json.put("android.theme.customization.system_palette", String.format("%08X", seed))
-        json.put("android.theme.customization.color_source", "preset")
-        json.remove("android.theme.customization.color_index")
-        json.put("_applied_timestamp", System.currentTimeMillis())
-        Settings.Secure.putString(cr, SEED_SETTING, json.toString())
     }
 
     private const val SEED_SETTING = "theme_customization_overlay_packages"
+    private const val KEY_PALETTE = "android.theme.customization.system_palette"
+    private const val KEY_SOURCE = "android.theme.customization.color_source"
+    private const val KEY_TIME = "_applied_timestamp"
+    private const val PALETTE_PREV = "smartiscan_theme_palette_prev"
+    private const val PALETTE_APPLIED = "smartiscan_theme_palette_applied"
 }
