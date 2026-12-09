@@ -7,6 +7,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.media.RingtoneManager
+import android.net.Uri
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
@@ -168,14 +169,34 @@ object ThemeSwitch {
             seedColor(ctx, tm)
             for ((key, type) in listOf("sound.ringtone.default" to RingtoneManager.TYPE_RINGTONE,
                 "sound.notification.default" to RingtoneManager.TYPE_NOTIFICATION, "sound.alarm.default" to RingtoneManager.TYPE_ALARM)) {
-                val has = try { tm.openSound(key)?.also { it.close() } != null } catch (e: Exception) { false }
-                if (!has) continue
                 try {
-                    RingtoneManager.setActualDefaultRingtoneUri(ctx, type, ThemeSoundProvider.uri(key))
+                    sound(ctx, tm, key, type)
                 } catch (e: Exception) {
                     Log.w(TAG, "sound $key", e)
                 }
             }
+        }
+    }
+
+    /**
+     * The theme sound [key] becomes the default of [type] (content://org.smartiscan.theme/sound/<key> always
+     * plays the current theme's sound). The user's own choice is kept in smartiscan_theme_sound_prev_<type>
+     * and put back when a later theme has no such sound, so the default never points at a missing sound.
+     */
+    private fun sound(ctx: Context, tm: ThemeManager, key: String, type: Int) {
+        val cr = ctx.contentResolver
+        val ours = ThemeSoundProvider.uri(key)
+        val now = RingtoneManager.getActualDefaultRingtoneUri(ctx, type)
+        val isOurs = now != null && now.authority?.substringAfter('@') == ThemeSoundProvider.AUTHORITY
+        val prevKey = "smartiscan_theme_sound_prev_$type"
+        val has = try { tm.openSound(key)?.also { it.close() } != null } catch (e: Exception) { false }
+        if (has) {
+            if (!isOurs) Settings.Secure.putString(cr, prevKey, now?.toString() ?: "")
+            RingtoneManager.setActualDefaultRingtoneUri(ctx, type, ours)
+        } else if (isOurs) {
+            // nothing saved (or the user had silence): leave it; a missing theme sound plays the system fallback
+            val prev = Settings.Secure.getString(cr, prevKey)?.takeIf { it.isNotEmpty() } ?: return
+            RingtoneManager.setActualDefaultRingtoneUri(ctx, type, Uri.parse(prev))
         }
     }
 
