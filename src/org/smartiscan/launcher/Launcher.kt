@@ -31,6 +31,7 @@ import kotlin.math.roundToInt
 class Launcher : Activity() {
     private val app get() = application as LauncherApp
     private lateinit var skin: LauncherSkin
+    private lateinit var statusBarColor: StatusBarColor
     private lateinit var painter: CellPainter
     private lateinit var root: FrameLayout
     /** P1.2: picture of the desktop for the Smartisan recents. */
@@ -110,6 +111,7 @@ class Launcher : Activity() {
         override fun onReceive(c: android.content.Context, i: android.content.Intent) {
             backdrop.onWallpaperChanged()
             homeSnapshot.onWallpaperChanged()
+            statusBarColor.update()
         }
     }
     private val themeListener = ThemeManager.ThemeListener { _: ThemeInfo -> onThemeChanged() }
@@ -128,6 +130,7 @@ class Launcher : Activity() {
             }
         }
         skin = LauncherSkin(this)
+        statusBarColor = StatusBarColor(this, skin)
         painter = CellPainter(this, skin, IconFactory(this, skin))
         root = FrameLayout(this)
         scene = FrameLayout(this)
@@ -271,6 +274,7 @@ class Launcher : Activity() {
         }
         ThemeManager.from(this).addListener(mainExecutor, themeListener)
         registerReceiver(wallpaperReceiver, android.content.IntentFilter(android.content.Intent.ACTION_WALLPAPER_CHANGED), RECEIVER_EXPORTED)
+        statusBarColor.update()
         // protected broadcast, only the system sends it
         registerReceiver(screenOff, android.content.IntentFilter(android.content.Intent.ACTION_SCREEN_OFF), RECEIVER_EXPORTED)
         registerReceiver(userPresent, android.content.IntentFilter(android.content.Intent.ACTION_USER_PRESENT), RECEIVER_EXPORTED)
@@ -816,6 +820,7 @@ class Launcher : Activity() {
         painter.icons.clear()
         relayout()
         backdrop.onWallpaperChanged()
+        statusBarColor.update()
     }
 
     /** Geometry from the window size (design px): A11 Constants.initLayoutParams + initCellSize. */
