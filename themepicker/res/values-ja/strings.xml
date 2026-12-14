@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The wallpaper question of choosing a theme (THEME-SPEC 6, option B; ours, A11 has none) -->
+    <string name="theme_wallpaper_title">お知らせ</string>
+    <string name="theme_wallpaper_message">「%1$s」の壁紙も使用しますか？</string>
+    <string name="theme_wallpaper_keep">壁紙を保持</string>
+    <string name="theme_wallpaper_change">壁紙を変更</string>
+</resources>

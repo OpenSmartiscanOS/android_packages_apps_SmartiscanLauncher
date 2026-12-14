@@ -47,9 +47,9 @@ class ThemeSoundProvider : ContentProvider() {
     override fun delete(uri: Uri, selection: String?, args: Array<out String>?) = 0
 
     companion object {
-        const val AUTHORITY = "org.smartiscan.theme"
+        const val AUTHORITY = org.smartiscan.themepicker.ThemeSounds.AUTHORITY
         private val KEY = Regex("^sound(\\.[a-z0-9_]{1,32}){1,3}$")
 
-        fun uri(key: String): Uri = Uri.Builder().scheme("content").authority(AUTHORITY).appendPath("sound").appendPath(key).build()
+        fun uri(key: String): Uri = org.smartiscan.themepicker.ThemeSounds.uri(key)
     }
 }

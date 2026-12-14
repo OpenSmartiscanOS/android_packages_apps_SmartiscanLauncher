@@ -1,0 +1,20 @@
+// P1.6 (Q12): the theme list and the system-wide actions of choosing a theme (wallpaper, Monet seed colour,
+// default sounds), shared by the desktop (P1.1b theme page) and the setup wizard. The desktop keeps the switch
+// animation. Public and system APIs only, plus the Smartiscan SDK and design system libraries.
+
+package {
+    default_applicable_licenses: ["Android-Apache-2.0"],
+}
+
+android_library {
+    name: "SmartiscanThemePicker",
+    srcs: ["src/**/*.kt"],
+    resource_dirs: ["res"],
+    manifest: "AndroidManifest.xml",
+    sdk_version: "system_current",
+    min_sdk_version: "36",
+    libs: [
+        "org.smartiscan.ui.stubs.system",
+        "org.smartiscan.sdk.stubs.system",
+    ],
+}

@@ -37,8 +37,4 @@
     <string name="theme_local">本地主题</string>
     <string name="theme_current">当前</string>
     <string name="theme_apply">设定</string>
-    <string name="theme_wallpaper_title">提示</string>
-    <string name="theme_wallpaper_message">是否同时使用“%1$s”的壁纸？</string>
-    <string name="theme_wallpaper_keep">保留壁纸</string>
-    <string name="theme_wallpaper_change">更换壁纸</string>
 </resources>

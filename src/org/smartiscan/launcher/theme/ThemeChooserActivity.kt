@@ -1,5 +1,6 @@
 package org.smartiscan.launcher.theme
 
+import org.smartiscan.themepicker.ThemeCatalog
 import android.app.Activity
 import android.content.Intent
 import android.os.Bundle
@@ -136,7 +137,7 @@ class ThemeChooserActivity : Activity() {
         phone.addView(ImageView(this).apply { background = tm.getDrawable("launcher.picker.phone_small") },
             FrameLayout.LayoutParams(-2, -2))
         v.addView(phone, LinearLayout.LayoutParams(-2, -2).apply { gravity = Gravity.CENTER_HORIZONTAL; topMargin = px(67.5f) })
-        ThemeCatalog.preview(this, t.id, ThemeCatalog.previewNames(this, false)) { preview.setImageDrawable(it) }
+        ThemeCatalog.preview(this, t.id, ThemeCatalog.previewNames(LauncherSettings.grid(contentResolver).cells, false)) { preview.setImageDrawable(it) }
         v.addView(TextView(this).apply {
             text = ThemeCatalog.name(t)
             setTextSize(TypedValue.COMPLEX_UNIT_PX, Design.textPx(this@ThemeChooserActivity, 37.5f))

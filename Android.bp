@@ -16,6 +16,7 @@ android_app {
         "org.smartiscan.ui.stubs.system",
         "org.smartiscan.sdk.stubs.system",
     ],
+    static_libs: ["SmartiscanThemePicker"],
     uses_libs: [
         "org.smartiscan.ui",
         "org.smartiscan.sdk",

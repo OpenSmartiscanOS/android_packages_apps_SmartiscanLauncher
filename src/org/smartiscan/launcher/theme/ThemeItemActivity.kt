@@ -1,5 +1,8 @@
 package org.smartiscan.launcher.theme
 
+import org.smartiscan.themepicker.ThemeActions
+import org.smartiscan.themepicker.ThemeCatalog
+import org.smartiscan.launcher.LauncherSettings
 import android.app.Activity
 import android.os.Bundle
 import android.util.TypedValue
@@ -127,7 +130,7 @@ class ThemeItemActivity : Activity() {
     private fun show(t: ThemeInfo) {
         shown = t
         preview.setImageDrawable(null)
-        ThemeCatalog.preview(this, t.id, ThemeCatalog.previewNames(this, true)) { if (shown == t) preview.setImageDrawable(it) }
+        ThemeCatalog.preview(this, t.id, ThemeCatalog.previewNames(LauncherSettings.grid(contentResolver).cells, true)) { if (shown == t) preview.setImageDrawable(it) }
         set.isEnabled = !t.isCurrent
         for (i in 0 until dots.childCount) {
             val item = dots.getChildAt(i)
@@ -148,7 +151,7 @@ class ThemeItemActivity : Activity() {
     private fun onSet() {
         val t = shown ?: return
         if (t.isCurrent || ThemeSwitch.running) return
-        ThemeSwitch.ask(this, t) { wallpaper -> ThemeSwitch.start(this, t, wallpaper) }
+        ThemeActions.ask(this, t) { wallpaper -> ThemeSwitch.start(this, t, wallpaper) }
     }
 
     private fun px(v: Float) = Design.px(this, v)

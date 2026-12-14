@@ -37,8 +37,4 @@
     <string name="theme_local">Local Themes</string>
     <string name="theme_current">Current</string>
     <string name="theme_apply">Apply</string>
-    <string name="theme_wallpaper_title">Notice</string>
-    <string name="theme_wallpaper_message">Use the wallpaper of “%1$s” too?</string>
-    <string name="theme_wallpaper_keep">Keep wallpaper</string>
-    <string name="theme_wallpaper_change">Change wallpaper</string>
 </resources>

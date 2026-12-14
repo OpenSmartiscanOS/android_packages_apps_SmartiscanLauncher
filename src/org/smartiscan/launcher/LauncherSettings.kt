@@ -14,11 +14,11 @@ object LauncherSettings {
     const val MODE = "smartiscan_launcher_mode"
     /** Page overview: 36/81 (9 grid), 48, 64, 80 (A11 multi_block_mode). */
     const val OVERVIEW = "smartiscan_launcher_overview"
-    /** 1: transparent cells, no textures (A11 launcher_grid_theme). */
-    const val TRANSPARENT = "smartiscan_launcher_transparent"
+    /** Cell theme: 0 = material (cell textures), 1 = transparent, no textures (A11 launcher_grid_theme; default 1). */
+    const val GRID_THEME = "smartiscan_launcher_grid_theme"
 
     /** Current launcher theme id (A11 Settings.Global launcher_theme), written by the theme picker; DEFAULTS.md. */
-    const val THEME = "smartiscan_launcher_theme"
+    const val THEME = org.smartiscan.themepicker.ThemeActions.THEME_SETTING
     /** Debug: lay out as if the status bar were this many px high (A11 comparisons). 0: real height. */
     const val DEBUG_STATUS_BAR = "smartiscan_launcher_debug_status_bar"
 
@@ -30,7 +30,7 @@ object LauncherSettings {
     /** A11 dock_app_count per grid. */
     fun dockSlots(grid: GridMode) = if (grid.cells >= 16) 4 else 3
 
-    fun transparent(cr: ContentResolver): Boolean = Settings.Secure.getInt(cr, TRANSPARENT, 0) == 1
+    fun transparent(cr: ContentResolver): Boolean = Settings.Secure.getInt(cr, GRID_THEME, 1) == 1
 
     /**
      * A11 Settings.Global launcher_switching_orientation (SLIDE_DOCK_ACTION_TYPE): 0 = a fling to the right on
