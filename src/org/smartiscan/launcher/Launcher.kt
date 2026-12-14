@@ -15,6 +15,7 @@ import org.smartiscan.launcher.model.WorkspaceModel
 import org.smartiscan.launcher.ui.Backdrop
 import org.smartiscan.launcher.ui.CellPainter
 import org.smartiscan.launcher.ui.DockView
+import org.smartiscan.launcher.ui.WallpaperBlur
 import org.smartiscan.launcher.ui.DragLayer
 import org.smartiscan.launcher.ui.IconFactory
 import org.smartiscan.launcher.ui.LauncherSkin
@@ -112,6 +113,7 @@ class Launcher : Activity() {
             backdrop.onWallpaperChanged()
             homeSnapshot.onWallpaperChanged()
             statusBarColor.update()
+            updateDockBlur(force = true)
         }
     }
     private val themeListener = ThemeManager.ThemeListener { _: ThemeInfo -> onThemeChanged() }
@@ -299,6 +301,8 @@ class Launcher : Activity() {
         if (tr != transparent) {
             transparent = tr
             relayout()
+        } else {
+            updateDockBlur()
         }
         app.model.start(grid, dockSlots(grid))
         homeSnapshot.onResume()
@@ -312,6 +316,7 @@ class Launcher : Activity() {
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
         homeOnTop = false
+        if (unlockAnimator == null && unlockPlayer != null) endUnlock()
     }
 
     override fun onStop() {
@@ -325,7 +330,9 @@ class Launcher : Activity() {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus && unlockPending) {
             unlockPending = false
-            playUnlock()
+            // A11 plays it as the keyguard goes; a desktop that shows only later (an app opened first, back
+            // from recents) must not replay the unlock
+            if (android.os.SystemClock.uptimeMillis() - unlockPendingSince <= UNLOCK_PENDING_MS) playUnlock() else endUnlock()
         }
     }
 
@@ -820,7 +827,32 @@ class Launcher : Activity() {
         painter.icons.clear()
         relayout()
         backdrop.onWallpaperChanged()
+        updateDockBlur(force = true)
         statusBarColor.update()
+    }
+
+    private val dockBlur by lazy { WallpaperBlur(this) { dock.invalidate() } }
+    private var dockBlurKey: String? = null
+
+    /**
+     * Transparent cells with the wallpaper blur switch on (A11 isTransWallpaperBlur): the dock shows the blurred
+     * wallpaper; computed again when the wallpaper, the theme or the screen size changes.
+     */
+    private fun updateDockBlur(force: Boolean = false) {
+        val on = transparent && LauncherSettings.wallpaperBlur(contentResolver) && root.width > 0
+        if (!on) {
+            dockBlurKey = null
+            dockBlur.clear()
+            dock.blur = null
+            return
+        }
+        val sigma = WallpaperBlur.SIGMA_TRANSPARENT * Design.scale(this)
+        val key = "${root.width}x${root.height}"
+        if (force || key != dockBlurKey) {
+            dockBlurKey = key
+            dockBlur.update(root.width, root.height, sigma)
+        }
+        dock.blur = dockBlur
     }
 
     /** Geometry from the window size (design px): A11 Constants.initLayoutParams + initCellSize. */
@@ -866,6 +898,7 @@ class Launcher : Activity() {
             else -> Backdrop.Mode.TEXTURE
         }
         backdrop.invalidate()
+        updateDockBlur()
         (dock.layoutParams as FrameLayout.LayoutParams).apply {
             height = (dockSpec.dockHeight * scale).roundToInt()
             topMargin = (dockSpec.dockTop * scale).roundToInt()
@@ -928,6 +961,7 @@ class Launcher : Activity() {
     private var homeOnTop = false
     private var unlockPlayer: org.smartiscan.launcher.ui.UnlockPlayer? = null
     private var unlockPending = false
+    private var unlockPendingSince = 0L
     private var unlockAnimator: android.animation.ValueAnimator? = null
 
     private val userPresent = object : android.content.BroadcastReceiver() {
@@ -937,7 +971,7 @@ class Launcher : Activity() {
             when {
                 !homeOnTop -> endUnlock()
                 hasWindowFocus() -> playUnlock()
-                else -> unlockPending = true
+                else -> { unlockPending = true; unlockPendingSince = android.os.SystemClock.uptimeMillis() }
             }
         }
     }
@@ -1215,6 +1249,8 @@ class Launcher : Activity() {
         const val EDGE = 60f
         const val EDGE_HOLD_MS = 600L
         /** Blur of the wallpaper for the gaussian themes, design px (RenderEffect radius). Fitted to A11 aero. */
+        /** A prepared unlock animation still plays if the desktop gets the focus this soon after USER_PRESENT. */
+        private const val UNLOCK_PENDING_MS = 1000L
         const val BLUR_RADIUS = 120f
     }
 }

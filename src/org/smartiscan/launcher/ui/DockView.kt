@@ -10,13 +10,18 @@ import org.smartiscan.launcher.model.Item
 /**
  * The dock (A11 C1046h): dock_back stretched over the dock; the apps share it in equal slots, as many
  * as there are apps (at most dock_app_count; A11 with 3 apps in the 16 grid uses thirds). In the
- * transparent theme the cells move by dock_cells_offset_y (A11 GL units, y up).
+ * transparent theme the cells move by dock_cells_offset_y (A11 GL units, y up), and the dock shows the
+ * blurred wallpaper under the Trans theme dock_back (A11 dock_trans node).
  */
 class DockView(context: Context, private val painter: CellPainter, private val skin: LauncherSkin) : View(context) {
     var spec: LayoutSpec? = null
     var scale = 1f
     var transparent = false
     var grid = GridMode.G20
+    /** Transparent cells with the wallpaper blur switch on: the blur under the dock (null: none). */
+    var blur: WallpaperBlur? = null
+        set(v) { field = v; invalidate() }
+    private val loc = IntArray(2)
     var items: List<Item?> = emptyList()
         set(v) {
             field = v
@@ -75,7 +80,17 @@ class DockView(context: Context, private val painter: CellPainter, private val s
     override fun onDraw(canvas: Canvas) {
         val s = spec ?: return
         if (painter.calendar.flipping(android.os.SystemClock.uptimeMillis())) postInvalidateOnAnimation()
-        if (!transparent) painter.drawTexture(canvas, skin.grid("dock_back", grid), 0f, 0f, width.toFloat(), height.toFloat())
+        if (!transparent) {
+            painter.drawTexture(canvas, skin.grid("dock_back", grid), 0f, 0f, width.toFloat(), height.toFloat())
+        } else {
+            // A11 C1046h dock_trans: the screen-fixed blurred wallpaper under the dock (opaque), then the Trans
+            // theme dock_back (divider line and a faint white veil); both stretched over the dock
+            blur?.let { b ->
+                getLocationOnScreen(loc)
+                b.draw(canvas, loc[0], loc[1], width, height)
+            }
+            painter.drawTexture(canvas, skin.grid("dock_back_trans", grid), 0f, 0f, width.toFloat(), height.toFloat())
+        }
         val list = shown
         val n = list.size
         if (gear) {

@@ -47,5 +47,13 @@ object LauncherSettings {
      */
     const val PIN_WHITELIST = "smartiscan_launcher_pin_whitelist"
 
+    /**
+     * A11 Settings.Global original_launcher_wallpaper_blur_on: with transparent cells the dock shows the blurred
+     * wallpaper; 1 (default) = on, 0 = the plain wallpaper (DEFAULTS.md).
+     */
+    const val WALLPAPER_BLUR = "smartiscan_launcher_wallpaper_blur"
+
+    fun wallpaperBlur(cr: ContentResolver): Boolean = Settings.Secure.getInt(cr, WALLPAPER_BLUR, 1) == 1
+
     fun unlockAnim(cr: ContentResolver): Boolean = Settings.Secure.getInt(cr, UNLOCK_ANIM, 1) == 1
 }
