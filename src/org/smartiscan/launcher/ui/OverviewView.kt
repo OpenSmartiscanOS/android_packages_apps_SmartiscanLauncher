@@ -29,6 +29,8 @@ import org.smartiscan.launcher.model.Page
  * the cover colour of gaussian themes (A11 sEyeCoverPageColor, lock cover over the blurred background).
  */
 private const val UNSELECTED_ALPHA = 140
+/** A11 C1136q SHOW_MULTI_PAGE / SHOW_SINGLE_PAGE: 280 ms. */
+private const val TRANS_MS = 280f
 /** A11 PageTitleView: the eye/lock frames advance one per engine tick (60 Hz), 16 frames. */
 private const val FRAMES_MS = 16 * 1000L / 60
 /** A11 Page cover slide and icon fade: 0.3 s. */
@@ -160,10 +162,34 @@ class OverviewView(context: Context, private val painter: CellPainter, private v
         titlePaint.typeface = skin.textTypeface()
         val now = android.os.SystemClock.uptimeMillis()
         trans.entries.removeAll { now - it.value.start > FADE_MS }
+        val q = transProgress(now)
+        // the transition ends by the clock in both directions; the saturated end value is kept for
+        // the handoff frame and invalidation stops
+        if (transActive && now - transStart >= TRANS_MS.toLong()) transActive = false
+        val qq = if (q >= 0f) q else 1f
         for (i in 0 until perScreen) {
             val p = firstPage + i
-            if (p != floatPage) drawTile(canvas, i, p, now, false)
+            if (p == floatPage) continue
+            if (qq < 1f) {
+                val (title, body) = tile(i)
+                val tcx = body.centerX()
+                val tcy = (title.top + body.bottom) / 2
+                // desktop position of the page: pages side by side, the centre page in the middle
+                val startCx = width / 2f + (p - transPage) * width
+                val startCy = height / 2f
+                val s0 = width / body.width().coerceAtLeast(1f)
+                val sc = s0 + (1f - s0) * qq
+                val px = startCx + (tcx - startCx) * qq
+                val py = startCy + (tcy - startCy) * qq
+                canvas.save()
+                canvas.translate(px, py)
+                canvas.scale(sc, sc)
+                canvas.translate(-tcx, -tcy)
+                drawTile(canvas, i, p, now, false, titleAlpha = qq)
+                canvas.restore()
+            } else drawTile(canvas, i, p, now, false)
         }
+        if (transActive) postInvalidateOnAnimation()
         if (floatPage >= 0) {
             val k = floatAmount(now)
             dimPaint.alpha = (255 * FLOAT_DIM * k).roundToInt()
@@ -238,13 +264,71 @@ class OverviewView(context: Context, private val painter: CellPainter, private v
         invalidate()
     }
 
-    private fun drawTile(canvas: Canvas, i: Int, p: Int, now: Long, floating: Boolean) {
+    /** Centre of [cell]'s icon on the open floating page, view px (animation settled). */
+    fun floatIconCenter(cell: Int): IntArray? {
+        if (floatPage < 0) return null
+        val s = spec ?: return null
+        val ps = pageSpec ?: return null
+        if (cell < 0 || cell >= ps.rows * ps.cols) return null
+        val (title, body) = tile(floatPage - firstPage)
+        val col = cell % ps.cols
+        val row = cell / ps.cols
+        val lx = body.left + (col + 0.5f) * s.cellWidth * scale
+        val ly = body.top + (row + 0.5f) * s.cellHeight * scale
+        val cx = title.centerX()
+        val cy = (title.top + body.bottom) / 2
+        return intArrayOf(
+            (width / 2f + (lx - cx) * floatScaleX).roundToInt(),
+            (floatCenterY + (ly - cy) * floatScaleY).roundToInt(),
+        )
+    }
+
+    // ------------------------------------------------------------------ enter/exit transition (A11 C1136q)
+
+    /** 280 ms Cubic.OUT: the pages fly between their desktop positions and the tiles. */
+    private var transActive = false
+    private var transEntering = true
+    private var transStart = 0L
+    /** Model page at the desktop centre. */
+    private var transPage = 0
+
+    val inTransition: Boolean get() = transActive
+
+    fun startEnter(currentModelPage: Int) {
+        transActive = true; transEntering = true; transPage = currentModelPage
+        transStart = android.os.SystemClock.uptimeMillis()
+        invalidate()
+    }
+
+    fun startExit(targetModelPage: Int) {
+        transActive = true; transEntering = false; transPage = targetModelPage
+        transStart = android.os.SystemClock.uptimeMillis()
+        invalidate()
+    }
+
+    /** Ends the transition at once (state already final). */
+    fun finishTransition() {
+        transActive = false
+        invalidate()
+    }
+
+    /** Tile-space progress at [now]: 0 = desktop positions, 1 = tiles. -1 when no transition. */
+    private fun transProgress(now: Long): Float {
+        if (!transActive) return -1f
+        val t = ((now - transStart).toFloat() / TRANS_MS).coerceIn(0f, 1f)
+        val e = cubicOut(t)
+        return if (transEntering) e else 1f - e
+    }
+
+    private fun drawTile(canvas: Canvas, i: Int, p: Int, now: Long, floating: Boolean, titleAlpha: Float = 1f) {
         val s = spec ?: return
         val ps = pageSpec ?: return
         run {
             val (title, body) = tile(i)
-            painter.drawTexture(canvas, skin.grid("title", grid), title.left, title.top, title.right, title.bottom)
-            pages.getOrNull(p)?.title?.takeIf { it.isNotEmpty() && !editMode }?.let { t ->
+            // the title bar appears as the pages shrink into their tiles (A11 zoom); hard cut mid-fade
+            val showTitle = titleAlpha > 0.3f
+            if (showTitle) painter.drawTexture(canvas, skin.grid("title", grid), title.left, title.top, title.right, title.bottom)
+            pages.getOrNull(p)?.title?.takeIf { showTitle && it.isNotEmpty() && !editMode }?.let { t ->
                 val fm = titlePaint.fontMetrics
                 val x = title.left + s.f("page_title_name_spacing_left") * scale
                 val maxW = s.f("max_title_name_length") * scale
@@ -253,7 +337,9 @@ class OverviewView(context: Context, private val painter: CellPainter, private v
             }
             val ew = s.f("edit_icon_width") * scale
             val eh = s.f("edit_icon_height") * scale
-            if (floating) {
+            if (!showTitle) {
+                // no title icons while the transition starts
+            } else if (floating) {
                 // A11 PageTitleView.g: no pencil on the floating page
             } else if (editMode) {
                 if (p < cells.size) {

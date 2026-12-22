@@ -52,6 +52,9 @@ class DockView(context: Context, private val painter: CellPainter, private val s
     /** Page overview: the settings gear takes the first slot, names hidden (A11 板块视图 dock). */
     var gear = false
         set(v) { field = v; invalidate() }
+    /** Overview transition progress (0 desktop .. 1 overview), -1 when settled (A11 dock reduce/revert). */
+    var transQ = -1f
+        set(v) { field = v; invalidate() }
     private val shown: List<Item> get() = items.filterNotNull()
     private val lead: Int get() = if (gear) 1 else 0
 
@@ -97,8 +100,16 @@ class DockView(context: Context, private val painter: CellPainter, private val s
             val g = s.f("setting_button") * scale
             val cx = slotWidth(n) / 2
             val cy = height / 2f
-            painter.drawTexture(canvas, skin.tex("edit_btn_bg"), cx - g / 2, cy - g / 2, cx + g / 2, cy + g / 2)
-            painter.drawTexture(canvas, skin.tex("edit_btn_gear"), cx - g / 2, cy - g / 2, cx + g / 2, cy + g / 2)
+            // the gear fades in with the overview transition
+            if (transQ in 0f..0.999f) {
+                canvas.saveLayerAlpha(cx - g / 2, cy - g / 2, cx + g / 2, cy + g / 2, (transQ.coerceIn(0f, 1f) * 255).toInt())
+                painter.drawTexture(canvas, skin.tex("edit_btn_bg"), cx - g / 2, cy - g / 2, cx + g / 2, cy + g / 2)
+                painter.drawTexture(canvas, skin.tex("edit_btn_gear"), cx - g / 2, cy - g / 2, cx + g / 2, cy + g / 2)
+                canvas.restore()
+            } else {
+                painter.drawTexture(canvas, skin.tex("edit_btn_bg"), cx - g / 2, cy - g / 2, cx + g / 2, cy + g / 2)
+                painter.drawTexture(canvas, skin.tex("edit_btn_gear"), cx - g / 2, cy - g / 2, cx + g / 2, cy + g / 2)
+            }
         }
         if (n == 0) return
         val w = slotWidth(n)
@@ -108,7 +119,8 @@ class DockView(context: Context, private val painter: CellPainter, private val s
             if (item === hidden) return@forEachIndexed
             if (gear && ps != null) {
                 // TODO(verify): A11 overview dock icon size and position
-                val k = s.cellWidth / ps.cellWidth
+                val k0 = s.cellWidth / ps.cellWidth
+                val k = if (transQ >= 0f) 1f + (k0 - 1f) * transQ else k0
                 canvas.save()
                 canvas.translate(slotLeft(i, n) + w / 2, height / 2f)
                 canvas.scale(k, k)

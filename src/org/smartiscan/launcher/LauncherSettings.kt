@@ -56,4 +56,32 @@ object LauncherSettings {
     fun wallpaperBlur(cr: ContentResolver): Boolean = Settings.Secure.getInt(cr, WALLPAPER_BLUR, 1) == 1
 
     fun unlockAnim(cr: ContentResolver): Boolean = Settings.Secure.getInt(cr, UNLOCK_ANIM, 1) == 1
+
+    /**
+     * Desktop transition animations (P1 stage A): the scale-up start point, folder open/close, overview
+     * transitions, workspace snap/edge resistance/dock bounce. 1 (default) = A11 animations, 0 = hard cuts
+     * and the OverScroller path. Cached and observed: never read on an animation frame.
+     */
+    const val TRANSITION_ANIM = "smartiscan_launcher_transition_anim"
+
+    @Volatile private var transitionCached: Boolean? = null
+    private var transitionObserving = false
+
+    fun transitionAnim(cr: ContentResolver): Boolean {
+        transitionCached?.let { return it }
+        observeTransition(cr)
+        return (Settings.Secure.getInt(cr, TRANSITION_ANIM, 1) == 1).also { transitionCached = it }
+    }
+
+    @Synchronized
+    private fun observeTransition(cr: ContentResolver) {
+        if (transitionObserving) return
+        transitionObserving = true
+        cr.registerContentObserver(Settings.Secure.getUriFor(TRANSITION_ANIM), false,
+            object : android.database.ContentObserver(android.os.Handler(android.os.Looper.getMainLooper())) {
+                override fun onChange(selfChange: Boolean) {
+                    transitionCached = Settings.Secure.getInt(cr, TRANSITION_ANIM, 1) == 1
+                }
+            })
+    }
 }

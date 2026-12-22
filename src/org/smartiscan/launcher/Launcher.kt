@@ -165,7 +165,7 @@ class Launcher : Activity() {
         overviewView.callbacks = object : OverviewView.Callbacks {
             override fun onPageTap(page: Int) = overviewPageTap(page)
             override fun onFloatItemTap(page: Int, cell: Int) {
-                snapshot?.cells?.getOrNull(page)?.getOrNull(cell)?.let { launch(it, overviewView, -1) }
+                snapshot?.cells?.getOrNull(page)?.getOrNull(cell)?.let { launch(it, overviewView, cell) }
             }
             override fun onTitleEdit(page: Int) = editPageTitle(page)
             override fun onIconTap(page: Int, cell: Int) {
@@ -190,7 +190,7 @@ class Launcher : Activity() {
         root.addView(dragLayer, FrameLayout.LayoutParams(-1, -1))
         folderView.callbacks = object : org.smartiscan.launcher.ui.FolderView.Callbacks {
             override fun onItemTap(folder: Item.Folder, index: Int) {
-                folder.items.getOrNull(index)?.let { launch(it, folderView, -1) }
+                folder.items.getOrNull(index)?.let { launch(it, folderView, index) }
             }
             override fun onItemLongPress(folder: Item.Folder, index: Int, x: Float, y: Float): Boolean {
                 val item = folder.items.getOrNull(index) ?: return false
@@ -202,6 +202,7 @@ class Launcher : Activity() {
             }
             override fun onTitleTap(folder: Item.Folder) = editFolderTitle(folder)
             override fun onClose() = closeFolder()
+            override fun onCloseDone() = finishCloseFolder()
         }
         root.setOnApplyWindowInsetsListener { _, insets ->
             statusPx = insets.getInsets(WindowInsets.Type.statusBars()).top
@@ -380,16 +381,48 @@ class Launcher : Activity() {
         if (inOverview) exitOverview(modelPage(workspace.currentPage))
     }
 
+    /** A11 Cubic.OUT, interpolator 14. */
+    private fun cubicOut(t: Float): Float { val f = t - 1f; return f * f * f + 1f }
+
+    private var dockTransAnimator: android.animation.ValueAnimator? = null
+
+    /** Dock icon scale/gear fade in step with the overview transition (A11 REDUCE/REVERT_DOCK_VIEW_SIZE). */
+    private fun animateDockTrans(from: Float, to: Float, onEnd: () -> Unit = {}) {
+        dockTransAnimator?.cancel()
+        dockTransAnimator = android.animation.ValueAnimator.ofFloat(from, to).apply {
+            duration = OVERVIEW_TRANS_MS
+            interpolator = android.animation.TimeInterpolator { cubicOut(it) }
+            addUpdateListener { dock.transQ = it.animatedValue as Float; dock.invalidate() }
+            addListener(object : android.animation.AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: android.animation.Animator) {
+                    dock.transQ = -1f
+                    dock.invalidate()
+                    onEnd()
+                }
+            })
+            start()
+        }
+    }
+
     private fun enterOverview() {
         if (snapshot == null || spec == null) return
         endUnlock()
         inOverview = true
         overviewView.firstPage = modelPage(workspace.currentPage) / overviewView.perScreen * overviewView.perScreen
-        workspace.visibility = View.INVISIBLE
-        dots.visibility = View.INVISIBLE
-        overviewView.visibility = View.VISIBLE
         dock.gear = true
         relayout()
+        if (LauncherSettings.transitionAnim(contentResolver)) {
+            // A11 C1136q: the desktop pages fly into their tiles over 280 ms Cubic.OUT
+            overviewView.visibility = View.VISIBLE
+            overviewView.startEnter(modelPage(workspace.currentPage))
+            workspace.visibility = View.INVISIBLE
+            dots.visibility = View.INVISIBLE
+            animateDockTrans(0f, 1f)
+        } else {
+            workspace.visibility = View.INVISIBLE
+            dots.visibility = View.INVISIBLE
+            overviewView.visibility = View.VISIBLE
+        }
     }
 
     /** [page]: model page; a hidden or locked page is not on the desktop, the nearest open page before it is shown. */
@@ -399,11 +432,33 @@ class Launcher : Activity() {
             onFloatClosed()
         }
         inOverview = false
-        overviewView.visibility = View.GONE
-        workspace.visibility = View.VISIBLE
-        dock.gear = false
-        workspace.setPage(deskPages.indexOfLast { it <= page }.coerceAtLeast(0))
-        relayout()
+        val desk = deskPages.indexOfLast { it <= page }.coerceAtLeast(0)
+        if (LauncherSettings.transitionAnim(contentResolver)) {
+            workspace.setPage(desk)
+            overviewView.startExit(deskPages.getOrElse(desk) { page })
+            workspace.visibility = View.INVISIBLE
+            dots.visibility = View.INVISIBLE
+            relayout()
+            animateDockTrans(1f, 0f) {
+                if (!inOverview) dock.gear = false
+                relayout()
+            }
+            // the tiles land exactly on the desktop; swap after the 280 ms settle (margin for a frame)
+            overviewView.postDelayed({
+                if (!inOverview) {
+                    overviewView.finishTransition()
+                    overviewView.visibility = View.GONE
+                    workspace.visibility = View.VISIBLE
+                    relayout()
+                }
+            }, OVERVIEW_TRANS_MS + 40)
+        } else {
+            overviewView.visibility = View.GONE
+            workspace.visibility = View.VISIBLE
+            dock.gear = false
+            workspace.setPage(desk)
+            relayout()
+        }
     }
 
     // ------------------------------------------------------------------ edit mode (A11: the overview gear)
@@ -599,8 +654,8 @@ class Launcher : Activity() {
 
     /**
      * A11 Dock.onTouchEvent: a horizontal fling (more across than up or down, faster than 600 design px/s)
-     * opens the page overview or goes back to the desktop (direction: launcher_switching_orientation).
-     * TODO(verify): A11 bounces the pages for a fling the other way (Workspace.w0 / x0); not done.
+     * opens the page overview or goes back to the desktop (direction: launcher_switching_orientation);
+     * a fling the other way bounces the pages (A11 Workspace x0/w0).
      */
     private fun dockFling(e: android.view.MotionEvent): Boolean {
         if (inEdit || drag != null || overviewView.floatPage >= 0) return false
@@ -612,9 +667,46 @@ class Launcher : Activity() {
         when {
             !inOverview && forward -> enterOverview()
             inOverview && !forward -> exitOverview(modelPage(workspace.currentPage))
-            else -> return false
+            else -> {
+                // A11 C1073g w0/x0: a fling that would leave the current mode bounces back;
+                // the fling is a gesture either way, it must not launch the app under the finger
+                dockBounce(inOverview)
+            }
         }
         return true
+    }
+
+    private var bounceAnimator: android.animation.ValueAnimator? = null
+
+    /**
+     * A11 w0/x0: single-page mode scales the page 1 -> 1.03 (100 ms) and back (300 ms), Cubic.OUT;
+     * the overview scales its tiles to 0.97 (the 3% inward translation of the tiles not copied).
+     */
+    private fun dockBounce(overview: Boolean) {
+        if (!LauncherSettings.transitionAnim(contentResolver)) return
+        bounceAnimator?.cancel()
+        val target = (if (overview) overviewView else workspace) as View
+        val amp = if (overview) -0.03f else 0.03f
+        target.pivotX = target.width / 2f
+        target.pivotY = target.height / 2f
+        bounceAnimator = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = BOUNCE_MS
+            interpolator = null
+            addUpdateListener {
+                val t = it.animatedValue as Float
+                val phase = if (t < 0.25f) cubicOut(t / 0.25f) else 1f - cubicOut((t - 0.25f) / 0.75f)
+                val k = 1f + amp * phase
+                target.scaleX = k
+                target.scaleY = k
+            }
+            addListener(object : android.animation.AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: android.animation.Animator) {
+                    target.scaleX = 1f
+                    target.scaleY = 1f
+                }
+            })
+            start()
+        }
     }
 
     // ------------------------------------------------------------------ pinch (A11 GestureDetector C1286g0)
@@ -1174,7 +1266,7 @@ class Launcher : Activity() {
         root.requestLayout()
     }
 
-    private fun openFolder(f: Item.Folder) {
+    private fun openFolder(f: Item.Folder, from: View? = null, cell: Int = -1) {
         val h = root.height
         val scale = Design.scale(this)
         val windowH = ((h - navPx) / scale).roundToInt()
@@ -1183,20 +1275,49 @@ class Launcher : Activity() {
         folderView.spec = LayoutSpec.folder(app.tables, windowH, statusH)
         folderView.scale = scale
         folderView.folder = f
-        folderView.visibility = View.VISIBLE
         painter.configure(folderView.spec!!, scale)
-        showDesktop(false)
+        // A11 C1068b: the window grows out of the tapped folder icon — capture the icon geometry
+        // before the desktop fades
+        if (LauncherSettings.transitionAnim(contentResolver) && from != null) {
+            val r = when (from) {
+                is org.smartiscan.launcher.ui.PageView -> if (cell >= 0) from.iconRect(cell) else null
+                is DockView -> from.iconRect(f)
+                else -> null
+            }
+            if (r != null) {
+                val loc = IntArray(2).also { from.getLocationOnScreen(it) }
+                val bw = folderView.spec!!.f("folder_bookcase_width") * scale
+                folderView.visibility = View.VISIBLE
+                folderView.startOpen(loc[0] + (r.left + r.right) / 2, loc[1] + (r.top + r.bottom) / 2, r.width() / bw)
+            } else folderView.visibility = View.VISIBLE
+        } else folderView.visibility = View.VISIBLE
+        showDesktop(false, animate = true)
     }
 
     /** A11: an open folder hides the desktop cells, dock and dots; only the backdrop stays. */
-    private fun showDesktop(show: Boolean) {
+    private fun showDesktop(show: Boolean, animate: Boolean = false) {
         val a = if (show) 1f else 0f
-        workspace.alpha = a
-        dock.alpha = a
-        dots.alpha = a
+        val dur = if (animate && LauncherSettings.transitionAnim(contentResolver)) DESKTOP_FADE_MS else 0L
+        for (v in listOf(workspace, dock, dots)) {
+            v.animate().cancel()
+            if (dur > 0) v.animate().alpha(a).setDuration(dur).start() else v.alpha = a
+        }
     }
 
     private fun closeFolder() {
+        if (folderView.visibility != View.VISIBLE) return
+        if (LauncherSettings.transitionAnim(contentResolver) && folderView.folder != null) {
+            // A11: the window shrinks back into the icon; the view is hidden in onCloseDone
+            if (!folderView.isAnimating) {
+                folderView.startClose()
+                showDesktop(true, animate = true)
+            }
+            return
+        }
+        finishCloseFolder()
+    }
+
+    private fun finishCloseFolder() {
         if (folderView.visibility != View.VISIBLE) return
         folderView.visibility = View.GONE
         folderView.folder = null
@@ -1211,20 +1332,44 @@ class Launcher : Activity() {
         }
     }
 
+    /** A11 C1105m.m9501a: the tapped icon's centre in [from] view px, or null if unknown. */
+    private fun launchCenter(item: Item, from: View, cell: Int): IntArray? {
+        val r: android.graphics.RectF? = when (from) {
+            is org.smartiscan.launcher.ui.PageView -> if (cell >= 0) from.iconRect(cell) else null
+            is org.smartiscan.launcher.ui.FolderView -> if (cell >= 0) from.iconRect(cell) else null
+            is DockView -> from.iconRect(item)
+            else -> null
+        }
+        if (r != null) return intArrayOf(((r.left + r.right) / 2).roundToInt(), ((r.top + r.bottom) / 2).roundToInt())
+        if (from is OverviewView && cell >= 0) return from.floatIconCenter(cell)
+        return null
+    }
+
     private fun launch(item: Item, from: View, cell: Int) {
         if (item is Item.Folder) {
-            openFolder(item)
+            openFolder(item, from, cell)
+            return
+        }
+        // A11 C1105m: one app launch per 500 ms over the whole launcher
+        val now = android.os.SystemClock.uptimeMillis()
+        if (now - lastLaunchAt < LAUNCH_REJECT_MS) {
+            android.util.Log.d(TAG, "launch app reject, time too close")
             return
         }
         val r = Rect()
         from.getGlobalVisibleRect(r)
-        val options = ActivityOptions.makeScaleUpAnimation(
-            from,
-            0,
-            0,
-            from.width.coerceAtLeast(1),
-            from.height.coerceAtLeast(1),
-        ).toBundle()
+        // A11 makeScaleUpAnimation(view, x, y, 0, 0): the window grows from the icon centre point;
+        // x/y are relative to the source view (A16 adds the view's screen position)
+        val options = if (LauncherSettings.transitionAnim(contentResolver)) {
+            val c = launchCenter(item, from, cell)
+            ActivityOptions.makeScaleUpAnimation(
+                from,
+                c?.get(0) ?: from.width / 2,
+                c?.get(1) ?: from.height / 2,
+                0,
+                0,
+            ).toBundle()
+        } else null
         val la = getSystemService(LauncherApps::class.java)
         try {
             when (item) {
@@ -1232,6 +1377,7 @@ class Launcher : Activity() {
                 is Item.Shortcut -> la.startShortcut(item.packageName, item.shortcutId, r, options, item.user)
                 else -> return
             }
+            lastLaunchAt = now
             homeOnTop = false
         } catch (e: Exception) {
             // a disabled or removed shortcut, a missing activity
@@ -1249,6 +1395,16 @@ class Launcher : Activity() {
         const val LIFT_MS = 200L
         /** A11 Dock fling threshold, design px/s. */
         const val DOCK_FLING = 600f
+        /** A11 C1105m: app launches closer than this are rejected. */
+        const val LAUNCH_REJECT_MS = 500L
+        /** Desktop fade behind an opening folder, ms (A11 background dim 0.25 s). */
+        const val DESKTOP_FADE_MS = 250L
+        /** A11 C1136q overview transition, ms. */
+        const val OVERVIEW_TRANS_MS = 280L
+        /** A11 dock reverse bounce: 100 ms out + 300 ms back. */
+        const val BOUNCE_MS = 400L
+        /** A11 static timestamp of the last accepted launch. */
+        var lastLaunchAt = 0L
         /** A11 pinch_scale_threshold (design px) over the last 800 ms. */
         const val PINCH_THRESHOLD = 200f
         const val PINCH_WINDOW_MS = 800L
