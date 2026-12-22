@@ -84,6 +84,7 @@ class ThemeChooserActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        org.smartiscan.launcher.StatusBarColor.clear(this)
         // a theme apk may have come or gone
         if (::grid.isInitialized) refresh()
     }

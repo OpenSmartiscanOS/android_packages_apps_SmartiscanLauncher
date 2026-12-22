@@ -21,8 +21,6 @@ import org.smartiscan.launcher.ui.LauncherSkin
  * changes; SystemUI applies it while this package owns the status bar (P1.3, docs/rebuild/systemui-p13.md).
  */
 class StatusBarColor(private val ctx: Context, private val skin: LauncherSkin) {
-    private val worker by lazy { Handler(HandlerThread("launcher-statusbar").apply { start() }.looper) }
-
     fun update() {
         worker.removeCallbacksAndMessages(null)
         worker.post {
@@ -65,5 +63,21 @@ class StatusBarColor(private val ctx: Context, private val skin: LauncherSkin) {
 
     companion object {
         const val KEY = "smartiscan_statusbar_home_color"
+        private val worker by lazy { Handler(HandlerThread("launcher-statusbar").apply { start() }.looper) }
+
+        /**
+         * Clear the desktop status bar override when a light non-home activity in the same package
+         * (ThemeChooserActivity / ThemeItemActivity) is on top, so SystemUI honours light status bars.
+         */
+        fun clear(ctx: Context) {
+            val app = ctx.applicationContext
+            worker.removeCallbacksAndMessages(null)
+            worker.post {
+                val cr = app.contentResolver
+                if (!Settings.Secure.getString(cr, KEY).isNullOrEmpty()) {
+                    Settings.Secure.putString(cr, KEY, "")
+                }
+            }
+        }
     }
 }

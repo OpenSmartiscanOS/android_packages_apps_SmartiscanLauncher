@@ -97,6 +97,11 @@ class ThemeItemActivity : Activity() {
         strip.post { strip.scrollTo((px(145f) * i - (strip.width - px(145f)) / 2).coerceAtLeast(0), 0) }
     }
 
+    override fun onResume() {
+        super.onResume()
+        org.smartiscan.launcher.StatusBarColor.clear(this)
+    }
+
     private fun buildDots() {
         dots.removeAllViews()
         for (t in themes) {

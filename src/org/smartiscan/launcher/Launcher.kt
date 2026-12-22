@@ -1,6 +1,7 @@
 package org.smartiscan.launcher
 
 import android.app.Activity
+import android.app.ActivityOptions
 import android.content.pm.LauncherApps
 import android.graphics.Rect
 import android.os.Bundle
@@ -305,6 +306,7 @@ class Launcher : Activity() {
             updateDockBlur()
         }
         app.model.start(grid, dockSlots(grid))
+        statusBarColor.update()
         homeSnapshot.onResume()
     }
 
@@ -1216,11 +1218,18 @@ class Launcher : Activity() {
         }
         val r = Rect()
         from.getGlobalVisibleRect(r)
+        val options = ActivityOptions.makeScaleUpAnimation(
+            from,
+            0,
+            0,
+            from.width.coerceAtLeast(1),
+            from.height.coerceAtLeast(1),
+        ).toBundle()
         val la = getSystemService(LauncherApps::class.java)
         try {
             when (item) {
-                is Item.App -> la.startMainActivity(item.component, item.user, r, null)
-                is Item.Shortcut -> la.startShortcut(item.packageName, item.shortcutId, r, null, item.user)
+                is Item.App -> la.startMainActivity(item.component, item.user, r, options)
+                is Item.Shortcut -> la.startShortcut(item.packageName, item.shortcutId, r, options, item.user)
                 else -> return
             }
             homeOnTop = false
